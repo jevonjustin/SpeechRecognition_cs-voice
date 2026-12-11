@@ -6,6 +6,8 @@ customer-support intents, and the app answers with a templated FAQ-style text re
 
 Built as the final project for COMP6822001 Speech Recognition (BINUS University).
 
+**Models:** [jevonjustin/SpeechRecognition_cs-voice-models](https://huggingface.co/jevonjustin/SpeechRecognition_cs-voice-models) on the Hugging Face Hub (see [Download the models](#download-the-models)).
+
 ![Default view](docs/screenshots/ui_default.png)
 
 With **Show details** the UI also shows the model, decoding preset, intent, confidence, top-3 intents and per-turn
@@ -64,7 +66,7 @@ eval_cs\.venv-live\Scripts\python.exe -m pip install --no-deps -r eval_cs\env\ve
 ## Download the models
 
 The models are not stored in this repository. They are hosted on the Hugging Face Hub
-(`jevonjustin/SpeechRecognition_cs-voice-models`) and placed under `artifacts/` at the paths the app expects:
+([`jevonjustin/SpeechRecognition_cs-voice-models`](https://huggingface.co/jevonjustin/SpeechRecognition_cs-voice-models)) and placed under `artifacts/` at the paths the app expects:
 
 ```powershell
 eval_cs\.venv-eval\Scripts\python.exe scripts\download_models.py
