@@ -1,0 +1,475 @@
+#@title 3. Fungsi pendukung { display-mode: "form" }
+from pathlib import Path
+from collections import defaultdict, deque
+import hashlib, io, json, math, os, shutil, tempfile, time, uuid
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import soundfile as sf
+from huggingface_hub import HfApi, hf_hub_download
+from tqdm.auto import tqdm
+
+SPLITS = ("train", "validation", "test")
+PINNED_SOURCES = {
+    "fleurs": {"repo_id": "google/fleurs", "config": "en_us",
+               "revision": "70bb2e84b976b7e960aa89f1c648e09c59f894dd",
+               "prefix": "parquet-data/en_us/", "directory": "fleurs_en_us"},
+    "ami": {"repo_id": "edinburghcstr/ami", "config": "ihm",
+            "revision": "46f28f2503e2ec48f8867a84eef356c70476beab",
+            "prefix": "ihm/", "directory": "ami_ihm"},
+}
+RAW_SCHEMA = pa.schema([
+    ("example_id", pa.string()), ("source", pa.string()),
+    ("original_split", pa.string()), ("split", pa.string()),
+    ("audio", pa.struct([("bytes", pa.binary()), ("path", pa.string())])),
+    ("text_original", pa.string()), ("duration_s", pa.float64()),
+    ("sample_rate", pa.int32()), ("channels", pa.int32()),
+    ("num_frames", pa.int64()), ("speaker_id", pa.string()),
+    ("meeting_id", pa.string()), ("audio_sha256", pa.string()),
+    ("pcm_sha256", pa.string()), ("hf_file", pa.string()),
+    ("hf_row_index", pa.int64()), ("selection_rank", pa.int64()),
+    ("source_revision", pa.string()), ("source_metadata_json", pa.string()),
+])
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+def json_digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     allow_nan=False).encode()).hexdigest()
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(path.name + ".partial-" + uuid.uuid4().hex)
+    try:
+        staging.write_text(json.dumps(value, ensure_ascii=False, indent=2,
+                                      allow_nan=False), encoding="utf-8")
+        os.replace(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+def publish_file(local_path, destination):
+    """Copy to Drive staging, verify, then publish the complete file."""
+    local_path, destination = Path(local_path), Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    checksum = sha256_file(local_path)
+    staging = destination.with_name(destination.name + ".partial-" + uuid.uuid4().hex)
+    try:
+        shutil.copyfile(local_path, staging)
+        if staging.stat().st_size != local_path.stat().st_size or sha256_file(staging) != checksum:
+            raise IOError("Verifikasi salinan gagal: " + str(destination))
+        os.replace(staging, destination)
+    finally:
+        staging.unlink(missing_ok=True)
+    return checksum
+
+def make_context(project_root, local_root, target_hours=20.0, seed=42):
+    root, local = Path(project_root), Path(local_root)
+    ctx = {"root": root, "local": local, "raw": root / "datasets/raw",
+           "manifests": root / "datasets/manifests/download_v1",
+           "audit": root / "datasets/audits/download_v1",
+           "state": root / "datasets/manifests/download_v1/jobs",
+           "index": root / "datasets/manifests/download_v1/index",
+           "cache": local / "hf_cache", "temp": local / "temp",
+           "target_hours": float(target_hours), "seed": int(seed)}
+    if not math.isfinite(ctx["target_hours"]) or ctx["target_hours"] <= 0:
+        raise ValueError("Target AMI harus positif dan finite.")
+    for key in ("raw", "manifests", "audit", "state", "index", "cache", "temp"):
+        ctx[key].mkdir(parents=True, exist_ok=True)
+    config = {"format_version": 1, "sources": PINNED_SOURCES,
+              "ami_train_target_hours": ctx["target_hours"], "seed": ctx["seed"],
+              "ami_train_duration_range_s": [0, 30],
+              "raw_audio": "original_encoded_bytes",
+              "pcm_hash": "sample_rate/channels prefix + little-endian float32 decoded samples"}
+    config_path = ctx["manifests"] / "download_config.json"
+    if config_path.exists() and read_json(config_path) != config:
+        raise ValueError("Konfigurasi berbeda dari download tersimpan. Gunakan konfigurasi sebelumnya "
+                         "atau versi direktori baru; jangan mencampur dataset dalam download_v1.")
+    if not config_path.exists():
+        atomic_json(config_path, config)
+    ctx["config_hash"] = json_digest(config)
+    return ctx
+
+def source_catalog(ctx):
+    destination = ctx["manifests"] / "source_catalog.json"
+    if destination.exists():
+        value = read_json(destination)
+        if value["config_hash"] != ctx["config_hash"]:
+            raise ValueError("Catalog tidak cocok dengan konfigurasi.")
+        return value["files"]
+    api = HfApi(token=False)
+    files = []
+    for source, spec in PINNED_SOURCES.items():
+        info = api.dataset_info(spec["repo_id"], revision=spec["revision"], files_metadata=True)
+        if info.gated not in (False, None):
+            raise RuntimeError("Sumber meminta akses gated; notebook tidak meminta informasi pribadi: "
+                               + spec["repo_id"])
+        for split in SPLITS:
+            found = sorted([item for item in info.siblings
+                            if item.rfilename.startswith(spec["prefix"] + split + "-")
+                            and item.rfilename.endswith(".parquet")], key=lambda x: x.rfilename)
+            if not found:
+                raise RuntimeError(f"Tidak menemukan Parquet: {source}/{split} pada revision terpilih")
+            for position, item in enumerate(found):
+                files.append({"source": source, "split": split, "hf_file": item.rfilename,
+                              "position": position, "size_bytes": int(item.size or 0),
+                              "repo_id": spec["repo_id"], "revision": spec["revision"]})
+    atomic_json(destination, {"config_hash": ctx["config_hash"], "files": files})
+    return files
+
+def fetch_source(ctx, entry):
+    last_error = None
+    for attempt in range(3):
+        try:
+            path = Path(hf_hub_download(repo_id=entry["repo_id"],
+                                       filename=entry["hf_file"], repo_type="dataset",
+                                       revision=entry["revision"], token=False,
+                                       cache_dir=str(ctx["cache"])))
+            if entry["size_bytes"] and path.stat().st_size != entry["size_bytes"]:
+                raise IOError("Ukuran file sumber tidak cocok: " + entry["hf_file"])
+            return path
+        except (OSError, RuntimeError) as error:
+            last_error = error
+            if attempt < 2:
+                time.sleep(2 ** (attempt + 1))
+    raise RuntimeError("Download belum selesai. Jalankan ulang cell ini untuk resume: "
+                       + entry["hf_file"]) from last_error
+
+def index_path(ctx, entry):
+    key = hashlib.sha256((entry["repo_id"] + entry["revision"] + entry["hf_file"]).encode()).hexdigest()[:20]
+    return ctx["index"] / f'{entry["source"]}_{entry["split"]}_{key}.json'
+
+def metadata_index(ctx, entry, local_source=None):
+    destination = index_path(ctx, entry)
+    if destination.exists():
+        value = read_json(destination)
+        if value["revision"] != entry["revision"] or value["hf_file"] != entry["hf_file"]:
+            raise ValueError("Identitas metadata index tidak cocok.")
+        return value["rows"]
+    parquet = pq.ParquetFile(local_source or fetch_source(ctx, entry))
+    columns = [column for column in parquet.schema_arrow.names if column != "audio"]
+    source_rows = parquet.read(columns=columns).to_pylist()
+    records = []
+    for index, row in enumerate(source_rows):
+        if entry["source"] == "ami":
+            text = str(row.get("text") or "")
+            duration = float(row["end_time"]) - float(row["begin_time"])
+            example_id = "ami:" + str(row["audio_id"])
+        else:
+            text = str(row.get("raw_transcription") or row.get("transcription") or "")
+            duration = float(row["num_samples"]) / 16000.0
+            # FLEURS id is a sentence ID and can repeat across recordings.
+            example_id = f'fleurs:{entry["split"]}:{entry["position"]}:{index}:{row["id"]}'
+        records.append({"example_id": example_id, "source": entry["source"],
+                        "split": entry["split"], "hf_file": entry["hf_file"],
+                        "hf_row_index": index, "estimated_duration_s": duration,
+                        "text_original": text, "meeting_id": row.get("meeting_id"),
+                        "speaker_id": row.get("speaker_id")})
+    atomic_json(destination, {"revision": entry["revision"], "hf_file": entry["hf_file"],
+                              "num_rows": parquet.metadata.num_rows, "rows": records})
+    return records
+
+def build_metadata(ctx, catalog):
+    rows = []
+    for entry in tqdm(catalog, desc="Index sumber (download ke cache Colab)"):
+        rows.extend(metadata_index(ctx, entry))
+    frame = pd.DataFrame(rows)
+    if frame.example_id.duplicated().any():
+        duplicates = frame.loc[frame.example_id.duplicated(False), "example_id"].head(10).tolist()
+        raise ValueError("ID audio tidak unik: " + str(duplicates))
+    return frame
+
+def choose_ami_train(frame, target_hours, seed):
+    candidates = frame[(frame.source == "ami") & (frame.split == "train")].copy()
+    mask = (np.isfinite(candidates.estimated_duration_s)
+            & (candidates.estimated_duration_s > 0)
+            & (candidates.estimated_duration_s <= 30)
+            & candidates.text_original.str.strip().ne(""))
+    candidates = candidates[mask]
+    if candidates.estimated_duration_s.sum() < target_hours * 3600:
+        raise ValueError("Durasi train AMI eligible tidak cukup untuk target.")
+    def stable_key(value):
+        return hashlib.sha256(f"{seed}|{value}".encode()).hexdigest()
+    groups = defaultdict(list)
+    for record in candidates.to_dict("records"):
+        groups[(str(record["meeting_id"]), str(record["speaker_id"]))].append(record)
+    queues = {key: deque(sorted(values, key=lambda x: stable_key(x["example_id"])))
+              for key, values in groups.items()}
+    group_order = sorted(queues, key=lambda key: stable_key(repr(key)))
+    selected, total = [], 0.0
+    while total < target_hours * 3600:
+        progressed = False
+        for key in group_order:
+            if not queues[key]:
+                continue
+            record = dict(queues[key].popleft())
+            record["selection_rank"] = len(selected)
+            selected.append(record)
+            total += record["estimated_duration_s"]
+            progressed = True
+            if total >= target_hours * 3600:
+                break
+        if not progressed:
+            raise ValueError("Kandidat AMI habis sebelum target tercapai.")
+    return selected
+
+def freeze_selection(ctx, frame):
+    path = ctx["manifests"] / "selection_ami_train.json"
+    train = frame[(frame.source == "ami") & (frame.split == "train")]
+    fingerprint = json_digest(sorted(train.example_id.tolist()))
+    if path.exists():
+        result = read_json(path)
+        if result["config_hash"] != ctx["config_hash"] or result["candidate_id_hash"] != fingerprint:
+            raise ValueError("Selection tidak cocok dengan data/config saat ini.")
+        return result["rows"]
+    selected = choose_ami_train(frame, ctx["target_hours"], ctx["seed"])
+    atomic_json(path, {"config_hash": ctx["config_hash"], "candidate_id_hash": fingerprint,
+                       "target_hours": ctx["target_hours"], "seed": ctx["seed"],
+                       "estimated_hours": sum(x["estimated_duration_s"] for x in selected)/3600,
+                       "rows": selected})
+    return selected
+
+def selection_frame(frame, selected_ami):
+    others = frame[~((frame.source == "ami") & (frame.split == "train"))].copy()
+    others["selection_rank"] = None
+    return pd.concat([others, pd.DataFrame(selected_ami)], ignore_index=True)
+
+def check_meeting_splits(frame):
+    ami = frame[frame.source == "ami"]
+    meetings = {split: set(ami.loc[ami.split == split, "meeting_id"].dropna()) for split in SPLITS}
+    overlap = {f"{a}:{b}": sorted(meetings[a] & meetings[b])
+               for a,b in (("train","validation"),("train","test"),("validation","test"))}
+    if any(overlap.values()):
+        raise ValueError("Meeting AMI bertabrakan antar-split; jangan lanjut sebelum audit: " + str(overlap))
+    return overlap
+
+def inspect_encoded_audio(audio_bytes):
+    if not isinstance(audio_bytes, (bytes, bytearray)) or not audio_bytes:
+        raise ValueError("Embedded audio bytes kosong/tidak tersedia.")
+    pcm_digest = hashlib.sha256()
+    with sf.SoundFile(io.BytesIO(audio_bytes)) as audio:
+        if audio.samplerate <= 0 or audio.channels <= 0 or len(audio) <= 0:
+            raise ValueError("Audio kosong atau header tidak valid.")
+        pcm_digest.update(f"{audio.samplerate}|{audio.channels}|float32le|".encode())
+        info = {"sample_rate": audio.samplerate, "channels": audio.channels,
+                "num_frames": len(audio), "duration_s": len(audio)/audio.samplerate}
+        for block in audio.blocks(blocksize=65536, dtype="float32", always_2d=True):
+            if not np.isfinite(block).all():
+                raise ValueError("Audio mengandung nilai non-finite.")
+            pcm_digest.update(np.asarray(block, dtype="<f4", order="C").tobytes())
+    info["audio_sha256"] = hashlib.sha256(audio_bytes).hexdigest()
+    info["pcm_sha256"] = pcm_digest.hexdigest()
+    return info
+
+def layout(ctx, entry):
+    relative = Path("datasets/raw") / PINNED_SOURCES[entry["source"]]["directory"] / entry["split"]
+    part = f'part-{entry["position"]:05d}'
+    state = ctx["state"] / f'{entry["source"]}_{entry["split"]}_{part}.json'
+    return ctx["root"] / relative / (part + ".parquet"), state
+
+def valid_job(ctx, entry, wanted, verify_hash=True):
+    output, state_path = layout(ctx, entry)
+    if not state_path.exists():
+        return None
+    state = read_json(state_path)
+    signature = json_digest(sorted(wanted.example_id.tolist()))
+    if state.get("config_hash") != ctx["config_hash"] or state.get("selection_hash") != signature:
+        raise ValueError("Part tersimpan berasal dari konfigurasi/selection lain.")
+    part_manifest = ctx["root"] / state["part_manifest"]
+    if not output.exists() or not part_manifest.exists():
+        return None
+    if output.stat().st_size != state["output_size_bytes"]:
+        return None
+    if verify_hash and (sha256_file(output) != state["output_sha256"]
+                        or sha256_file(part_manifest) != state["manifest_sha256"]):
+        return None
+    return state
+
+def ingest_file(ctx, entry, wanted, local_source=None, verify_resume_hash=True):
+    if wanted.empty:
+        return {"skipped": True}
+    completed = valid_job(ctx, entry, wanted, verify_resume_hash)
+    if completed:
+        return {**completed, "resumed": True}
+    source_path = Path(local_source) if local_source is not None else fetch_source(ctx, entry)
+    source = pq.ParquetFile(source_path)
+    if max(wanted.hf_row_index) >= source.metadata.num_rows:
+        raise ValueError("Row selection berada di luar file sumber.")
+    lookup = {int(x["hf_row_index"]): x for x in wanted.to_dict("records")}
+    output, state_path = layout(ctx, entry)
+    manifest_dest = state_path.with_suffix(".jsonl")
+    local_dir = Path(tempfile.mkdtemp(prefix="ingest-", dir=ctx["temp"]))
+    part_local, manifest_local = local_dir / "part.parquet", local_dir / "part.jsonl"
+    rejected, count, duration, mismatch = [], 0, 0.0, 0
+    cursor = 0
+    try:
+        with pq.ParquetWriter(part_local, RAW_SCHEMA, compression="zstd") as writer, \
+             manifest_local.open("w", encoding="utf-8") as manifest:
+            for group in range(source.num_row_groups):
+                group_count = source.metadata.row_group(group).num_rows
+                needed = set(lookup).intersection(range(cursor, cursor + group_count))
+                if not needed:
+                    cursor += group_count
+                    continue
+                group_cursor = cursor
+                for batch in source.iter_batches(batch_size=16, row_groups=[group]):
+                    ready = []
+                    for row in batch.to_pylist():
+                        row_index = group_cursor
+                        group_cursor += 1
+                        if row_index not in needed:
+                            continue
+                        meta = lookup[row_index]
+                        audio_value = row.get("audio") or {}
+                        audio_bytes = audio_value.get("bytes")
+                        try:
+                            details = inspect_encoded_audio(audio_bytes)
+                        except (ValueError, RuntimeError, sf.LibsndfileError) as error:
+                            rejected.append({"example_id": meta["example_id"], "hf_row_index": row_index,
+                                             "reason": type(error).__name__ + ": " + str(error)})
+                            continue
+                        if entry["source"] == "ami" and entry["split"] == "train":
+                            if not (0 < details["duration_s"] <= 30) or not meta["text_original"].strip():
+                                rejected.append({"example_id": meta["example_id"], "hf_row_index": row_index,
+                                                 "reason": "not_eligible_after_audio_decode"})
+                                continue
+                        mismatch += int(abs(details["duration_s"] - meta["estimated_duration_s"]) > .05)
+                        rank = meta.get("selection_rank")
+                        rank = None if rank is None or pd.isna(rank) else int(rank)
+                        original_meta = {k: v for k,v in row.items() if k != "audio"}
+                        record = {"example_id": meta["example_id"], "source": entry["source"],
+                                  "original_split": entry["split"], "split": entry["split"],
+                                  "audio": {"bytes": audio_bytes,
+                                            "path": audio_value.get("path") or row.get("path")},
+                                  "text_original": meta["text_original"],
+                                  **details, "speaker_id": meta.get("speaker_id"),
+                                  "meeting_id": meta.get("meeting_id"), "hf_file": entry["hf_file"],
+                                  "hf_row_index": row_index, "selection_rank": rank,
+                                  "source_revision": entry["revision"],
+                                  "source_metadata_json": json.dumps(original_meta, ensure_ascii=False,
+                                                                     allow_nan=False)}
+                        ready.append(record)
+                        light = {k: v for k,v in record.items() if k not in ("audio", "source_metadata_json")}
+                        light.update({"raw_shard": output.relative_to(ctx["root"]).as_posix(),
+                                      "row_in_shard": count})
+                        manifest.write(json.dumps(light, ensure_ascii=False, allow_nan=False) + "\n")
+                        count += 1
+                        duration += details["duration_s"]
+                    if ready:
+                        writer.write_table(pa.Table.from_pylist(ready, schema=RAW_SCHEMA))
+                cursor += group_count
+        if count + len(rejected) != len(wanted):
+            raise RuntimeError("Sebagian row terpilih tidak diproses; part tidak dipublikasikan.")
+        output_hash = publish_file(part_local, output)
+        manifest_hash = publish_file(manifest_local, manifest_dest)
+        state = {"config_hash": ctx["config_hash"],
+                 "selection_hash": json_digest(sorted(wanted.example_id.tolist())),
+                 "source": entry["source"], "split": entry["split"],
+                 "hf_file": entry["hf_file"], "source_revision": entry["revision"],
+                 "raw_shard": output.relative_to(ctx["root"]).as_posix(),
+                 "part_manifest": manifest_dest.relative_to(ctx["root"]).as_posix(),
+                 "n_selected": len(wanted), "n_saved": count, "n_rejected": len(rejected),
+                 "duration_s": duration, "metadata_duration_mismatches": mismatch,
+                 "output_size_bytes": output.stat().st_size, "output_sha256": output_hash,
+                 "manifest_sha256": manifest_hash, "rejected": rejected}
+        atomic_json(state_path, state)
+        return {**state, "resumed": False}
+    finally:
+        shutil.rmtree(local_dir, ignore_errors=True)
+
+def ingest_split(ctx, catalog, chosen, source_name, split):
+    jobs = [entry for entry in catalog if entry["source"] == source_name and entry["split"] == split]
+    states = []
+    for entry in tqdm(jobs, desc=f"Ke Drive: {source_name}/{split}"):
+        wanted = chosen[(chosen.source == source_name) & (chosen.split == split)
+                        & (chosen.hf_file == entry["hf_file"])]
+        state = ingest_file(ctx, entry, wanted)
+        if not state.get("skipped"):
+            states.append(state)
+        print(f'{entry["hf_file"].split("/")[-1]}: '
+              f'{"resume" if state.get("resumed") else "saved"}; '
+              f'{state.get("n_saved",0):,} audio; {state.get("duration_s",0)/3600:.3f} jam', flush=True)
+    return states
+
+def final_audit(ctx, catalog, chosen, verify_hash=True):
+    states = []
+    for entry in tqdm(catalog, desc="Verifikasi part Drive"):
+        wanted = chosen[(chosen.source == entry["source"]) & (chosen.split == entry["split"])
+                        & (chosen.hf_file == entry["hf_file"])]
+        if wanted.empty:
+            continue
+        state = valid_job(ctx, entry, wanted, verify_hash)
+        if state is None:
+            raise RuntimeError("Download belum lengkap/part rusak. Jalankan ulang cell split: "
+                               + entry["source"] + "/" + entry["split"])
+        states.append(state)
+    summary, all_light = [], []
+    for source_name in PINNED_SOURCES:
+        for split in SPLITS:
+            subset = [state for state in states if state["source"] == source_name and state["split"] == split]
+            expected = chosen[(chosen.source == source_name) & (chosen.split == split)]
+            out_dir = ctx["manifests"] / source_name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            manifest_dest = out_dir / f"{split}.jsonl"
+            local_manifest = ctx["temp"] / f"{source_name}_{split}_manifest.jsonl"
+            records = []
+            with local_manifest.open("w", encoding="utf-8") as handle:
+                for state in subset:
+                    for line in (ctx["root"] / state["part_manifest"]).read_text(encoding="utf-8").splitlines():
+                        if line.strip():
+                            record = json.loads(line)
+                            records.append(record)
+                            handle.write(line + "\n")
+            publish_file(local_manifest, manifest_dest)
+            local_manifest.unlink(missing_ok=True)
+            expected_ids = set(expected.example_id)
+            saved_ids = [record["example_id"] for record in records]
+            rejected_ids = {record["example_id"] for state in subset for record in state["rejected"]}
+            if len(saved_ids) != len(set(saved_ids)) or set(saved_ids) & rejected_ids:
+                raise RuntimeError("Duplikasi/konflik status dalam manifest final.")
+            if set(saved_ids) | rejected_ids != expected_ids:
+                raise RuntimeError("Coverage manifest tidak cocok dengan selection.")
+            all_light.extend(records)
+            summary.append({"source": source_name, "split": split,
+                            "n_source": sum(len(metadata_index(ctx, e)) for e in catalog
+                                            if e["source"] == source_name and e["split"] == split),
+                            "n_selected": len(expected), "n_saved": len(records),
+                            "n_rejected": len(rejected_ids),
+                            "hours_saved": sum(record["duration_s"] for record in records)/3600,
+                            "drive_gib": sum(state["output_size_bytes"] for state in subset)/2**30,
+                            "n_meetings": len({record["meeting_id"] for record in records if record["meeting_id"]}),
+                            "n_speakers_known": len({record["speaker_id"] for record in records if record["speaker_id"]})})
+    by_pcm = defaultdict(list)
+    for record in all_light:
+        by_pcm[record["pcm_sha256"]].append(record)
+    cross_split = [{"pcm_sha256": key,
+                    "examples": [{"example_id": row["example_id"], "split": row["split"],
+                                  "source": row["source"]} for row in values]}
+                   for key,values in by_pcm.items() if len({row["split"] for row in values}) > 1]
+    actual_ami = next(row["hours_saved"] for row in summary if row["source"] == "ami" and row["split"] == "train")
+    audit = {"status": "download_complete", "config_hash": ctx["config_hash"],
+             "audio_transformations": "none; source audio bytes preserved",
+             "ami_train_target_hours": ctx["target_hours"], "ami_train_actual_hours": actual_ami,
+             "ami_train_target_shortfall_s": max(0.0, (ctx["target_hours"] - actual_ami)*3600),
+             "n_rejected": sum(row["n_rejected"] for row in summary),
+             "pcm_cross_split_duplicates": cross_split,
+             "ready_for_notebook_02": True, "ready_for_training": False,
+             "next_action": "Preprocess, quarantine duplicates, freeze splits in notebook 02",
+             "summary": summary}
+    atomic_json(ctx["audit"] / "download_audit.json", audit)
+    frame = pd.DataFrame(summary)
+    local_csv = ctx["temp"] / "download_summary.csv"
+    frame.to_csv(local_csv, index=False)
+    publish_file(local_csv, ctx["audit"] / "download_summary.csv")
+    local_csv.unlink(missing_ok=True)
+    return frame, audit
+

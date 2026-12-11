@@ -1,0 +1,205 @@
+#@title Helper model dan evaluasi
+import torch
+from torch.utils.data import Dataset
+from transformers import (WhisperProcessor, WhisperForConditionalGeneration, WhisperTokenizerFast,
+                          Seq2SeqTrainer, Seq2SeqTrainingArguments, TrainerCallback, EarlyStoppingCallback,
+                          set_seed)
+from transformers.models.whisper.english_normalizer import EnglishTextNormalizer
+
+class SpeechDataset(Dataset):
+    def __init__(self, rows, store, processor):
+        self.rows, self.store, self.processor = rows, store, processor
+    def __len__(self):
+        return len(self.rows)
+    def __getitem__(self, index):
+        row = self.rows[index]; waveform = self.store.waveform(row)
+        features = self.processor.feature_extractor(waveform, sampling_rate=16000,
+                                                     return_attention_mask=True)
+        return {'input_features': features.input_features[0],
+                'attention_mask': features.attention_mask[0],
+                'labels': self.processor.tokenizer(row['text_train']).input_ids}
+
+class SpeechCollator:
+    def __init__(self, processor, decoder_start_token_id):
+        self.processor, self.decoder_start_token_id = processor, decoder_start_token_id
+    def __call__(self, features):
+        batch = self.processor.feature_extractor.pad(
+            [{'input_features': f['input_features']} for f in features], return_tensors='pt')
+        batch['attention_mask'] = torch.tensor(np.stack([f['attention_mask'] for f in features]), dtype=torch.long)
+        labels = self.processor.tokenizer.pad([{'input_ids': f['labels']} for f in features], return_tensors='pt')
+        label_ids = labels['input_ids'].masked_fill(labels.attention_mask.ne(1), -100)
+        if (label_ids[:, 0] == self.decoder_start_token_id).all().item():
+            label_ids = label_ids[:, 1:]
+        batch['labels'] = label_ids
+        return batch
+
+def load_hf(path, revision=None, training=False):
+    kwargs = {'use_safetensors': True, 'attn_implementation': 'eager'}
+    if revision:
+        kwargs['revision'] = revision
+    model = WhisperForConditionalGeneration.from_pretrained(str(path), **kwargs)
+    model.config.forced_decoder_ids = None
+    generation = model.generation_config
+    generation.forced_decoder_ids = None
+    generation.language = None; generation.task = None  # base.en: tokenizer Inggris, tanpa language token multilingual
+    generation.return_timestamps = False; generation.do_sample = False
+    generation.num_beams = GENERATION_BEAMS; generation.use_cache = True
+    model.config.use_cache = not training
+    return model
+
+class FiniteTrainer(Seq2SeqTrainer):
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        loss, outputs = super().compute_loss(model, inputs, return_outputs=True,
+                                             num_items_in_batch=num_items_in_batch)
+        if not torch.isfinite(loss.detach()).all().item():
+            raise FloatingPointError('Loss non-finite; training dihentikan sebelum menyimpan hasil tidak valid.')
+        return (loss, outputs) if return_outputs else loss
+
+class RecoveryAndFiniteCallback(TrainerCallback):
+    def on_pre_optimizer_step(self, args, state, control, model=None, **kwargs):
+        checks = [torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None]
+        if checks and not torch.stack(checks).all().item():
+            raise FloatingPointError('Gradient non-finite pada step ' + str(state.global_step))
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step and state.global_step % RECOVERY_SAVE_STEPS == 0:
+            control.should_save = True
+        return control
+    def on_save(self, args, state, control, **kwargs):
+        checkpoint = Path(args.output_dir) / ('checkpoint-' + str(state.global_step))
+        required = ['trainer_state.json', 'optimizer.pt', 'scheduler.pt', 'rng_state.pth']
+        if not (checkpoint / 'model.safetensors').exists() and not (checkpoint / 'model.safetensors.index.json').exists():
+            raise IOError('Model checkpoint tidak lengkap.')
+        if any(not (checkpoint / name).exists() for name in required):
+            raise IOError('State resume checkpoint tidak lengkap.')
+        atomic_json(checkpoint / 'complete.json', {'run_fingerprint': RUN_FINGERPRINT,
+                    'global_step': state.global_step,
+                    'trainer_state_sha256': file_hash(checkpoint / 'trainer_state.json')})
+
+def latest_checkpoint(output_dir):
+    checkpoints = sorted(Path(output_dir).glob('checkpoint-*'),
+                         key=lambda p: int(p.name.split('-')[-1]), reverse=True)
+    for path in checkpoints:
+        marker = path / 'complete.json'
+        if not marker.exists():
+            print('Lewati checkpoint belum lengkap:', path.name); continue
+        state = read_json(marker)
+        if state['run_fingerprint'] != RUN_FINGERPRINT:
+            raise ValueError('Fingerprint checkpoint berbeda.')
+        if file_hash(path / 'trainer_state.json') != state['trainer_state_sha256']:
+            raise ValueError('Trainer state checkpoint berubah.')
+        required = ['optimizer.pt', 'scheduler.pt', 'rng_state.pth', 'config.json']
+        if all((path / p).exists() for p in required):
+            return str(path)
+    return None
+
+def trainer_metrics(result):
+    predictions = result.predictions[0] if isinstance(result.predictions, tuple) else result.predictions
+    predictions = np.where(predictions == -100, processor.tokenizer.pad_token_id, predictions)
+    texts = processor.tokenizer.batch_decode(predictions, skip_special_tokens=True)
+    if len(texts) != len(frozen['validation']):
+        raise ValueError('Urutan/jumlah prediction validation tidak cocok.')
+    records = [prediction_record(row, text, 0) for row, text in zip(frozen['validation'], texts)]
+    scores = {r['source']: r for r in score_records(records, normalizer, 'checkpoint', 'validation')}
+    return {'wer': scores['combined']['wer_percent'], 'cer': scores['combined']['cer_percent'],
+            'wer_fleurs': scores['fleurs']['wer_percent'], 'wer_ami': scores['ami']['wer_percent'],
+            'macro_wer': (scores['fleurs']['wer_percent'] + scores['ami']['wer_percent']) / 2}
+
+def sync_gpu():
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+def clear_models():
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+def hf_predictions(model_path, rows, label, split, revision=None, batch_size=4):
+    path = REPORTS / (label + '_' + split + '_predictions.jsonl')
+    identity = {'model': str(model_path), 'revision': revision,
+                'run_fingerprint': RUN_FINGERPRINT, 'decoder': DECODE_CONFIG}
+    if Path(str(model_path)).is_dir():
+        identity['model_sha256'] = file_hash(Path(model_path) / 'model.safetensors')
+    records = verify_prediction_cache(path, rows, identity)
+    done = {r['example_id'] for r in records}; pending = [r for r in rows if r['example_id'] not in done]
+    if pending:
+        model = load_hf(model_path, revision=revision).to(DEVICE).eval()
+        try:
+            for source in SOURCES:
+                selected = [r for r in pending if r['source'] == source]
+                for offset in tqdm(range(0, len(selected), batch_size), desc=label + '/' + source + '/' + split):
+                    batch_rows = selected[offset:offset + batch_size]
+                    sync_gpu(); start = time.perf_counter()
+                    waveforms = [store.waveform(row) for row in batch_rows]
+                    inputs = processor.feature_extractor(waveforms, sampling_rate=16000,
+                                return_attention_mask=True, return_tensors='pt')
+                    inputs = {k: v.to(DEVICE) for k, v in inputs.items()}
+                    with torch.inference_mode(), torch.autocast(device_type='cuda', enabled=DEVICE == 'cuda', dtype=torch.float16):
+                        generated = model.generate(**inputs, num_beams=GENERATION_BEAMS,
+                                    max_new_tokens=440, do_sample=False, return_timestamps=False)
+                    texts = processor.tokenizer.batch_decode(generated, skip_special_tokens=True)
+                    sync_gpu(); elapsed = time.perf_counter() - start
+                    records.extend(prediction_record(row, text.strip(), elapsed / len(batch_rows))
+                                   for row, text in zip(batch_rows, texts))
+                    if (offset // batch_size + 1) % 16 == 0:
+                        atomic_jsonl(path, records)
+                atomic_jsonl(path, records)
+        finally:
+            del model; clear_models()
+    by_id = {r['example_id']: r for r in records}
+    if len(by_id) != len(rows):
+        raise ValueError('Coverage evaluasi HF tidak lengkap.')
+    records = [by_id[r['example_id']] for r in rows]
+    atomic_jsonl(path, records)
+    scores = score_records(records, normalizer, label, split)
+    atomic_json(REPORTS / (label + '_' + split + '_metrics.json'), scores)
+    return records, scores
+
+def ct2_predictions(rows, label, split, timestamps=False):
+    import ctranslate2
+    from faster_whisper import WhisperModel
+    if 'int8' not in ctranslate2.get_supported_compute_types('cpu'):
+        raise RuntimeError('CPU runtime ini tidak mendukung CT2 int8.')
+    identity = {'run_fingerprint': RUN_FINGERPRINT, 'model_sha256': file_hash(CT2_MODEL_DIR / 'model.bin'),
+                'decoder': DECODE_CONFIG, 'timestamps': timestamps, 'compute_type': 'int8'}
+    path = REPORTS / (label + '_' + split + '_predictions.jsonl')
+    records = verify_prediction_cache(path, rows, identity)
+    done = {r['example_id'] for r in records}; pending = [r for r in rows if r['example_id'] not in done]
+    if pending:
+        model = WhisperModel(str(CT2_MODEL_DIR), device='cpu', compute_type='int8',
+                            cpu_threads=CT2_CPU_THREADS, num_workers=1, local_files_only=True)
+        try:
+            # Warm-up tidak termasuk RTF yang dilaporkan.
+            warm, _ = model.transcribe(store.waveform(pending[0]), language='en', beam_size=GENERATION_BEAMS,
+                                      without_timestamps=True, vad_filter=False)
+            list(warm)
+            for index, row in enumerate(tqdm(pending, desc=label + '/' + split + ' CPU int8')):
+                start = time.perf_counter(); waveform = store.waveform(row)
+                generator, _ = model.transcribe(waveform, language='en', task='transcribe',
+                        beam_size=GENERATION_BEAMS, temperature=0.0, condition_on_previous_text=False,
+                        vad_filter=False, without_timestamps=not timestamps, word_timestamps=False,
+                        max_new_tokens=440, compression_ratio_threshold=None,
+                        log_prob_threshold=None, no_speech_threshold=None)
+                segments = list(generator); elapsed = time.perf_counter() - start
+                text = ' '.join(s.text.strip() for s in segments).strip()
+                segment_rows = [{'start': float(s.start), 'end': float(s.end), 'text': s.text} for s in segments]
+                problems = timestamp_problems(segment_rows, row['duration_s'], CT2_TIMESTAMP_TOLERANCE_S) if timestamps else []
+                if not text and normalizer(row['text_original']).strip():
+                    problems.append('empty_output')
+                words = normalizer(text).split()
+                trigrams = Counter(tuple(words[i:i+3]) for i in range(max(0, len(words)-2)))
+                if trigrams and max(trigrams.values()) >= 4:
+                    problems.append('repeated_trigram_at_least_four_times_review')
+                records.append(prediction_record(row, text, elapsed, segments=segment_rows, problems=problems))
+                if (index + 1) % 32 == 0:
+                    atomic_jsonl(path, records)
+            atomic_jsonl(path, records)
+        finally:
+            del model; clear_models()
+    by_id = {r['example_id']: r for r in records}
+    if len(by_id) != len(rows):
+        raise ValueError('Coverage evaluasi CT2 tidak lengkap.')
+    records = [by_id[r['example_id']] for r in rows]
+    atomic_jsonl(path, records)
+    scores = score_records(records, normalizer, label, split)
+    atomic_json(REPORTS / (label + '_' + split + '_metrics.json'), scores)
+    return records, scores

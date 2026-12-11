@@ -1,0 +1,28 @@
+import ctranslate2
+from ctranslate2.converters import TransformersConverter
+completion = read_json(REPORTS / 'training_complete.json')
+export_identity = {'run_fingerprint': RUN_FINGERPRINT, 'hf_model_sha256': completion['model_sha256'],
+                   'quantization': 'int8', 'ctranslate2': metadata.version('ctranslate2')}
+export_marker = CT2_MODEL_DIR / 'export_complete.json'
+if export_marker.exists():
+    previous = read_json(export_marker)
+    if previous['identity'] != export_identity or file_hash(CT2_MODEL_DIR/'model.bin') != previous['model_sha256']:
+        raise ValueError('Model CT2 tersimpan tidak cocok.')
+    print('Ekspor CT2 telah selesai; dipakai kembali.')
+else:
+    local_export = LOCAL_ROOT / 'ct2_export.partial'
+    shutil.rmtree(local_export, ignore_errors=True)
+    TransformersConverter(str(HF_MODEL_DIR), copy_files=['tokenizer.json', 'preprocessor_config.json']).convert(
+                          str(local_export), quantization='int8')
+    for name in ['model.bin', 'config.json', 'tokenizer.json', 'preprocessor_config.json']:
+        if not (local_export / name).exists():
+            raise IOError('File CT2 tidak lengkap: ' + name)
+    staging = CT2_MODEL_DIR.with_name('ct2_model.partial')
+    shutil.rmtree(staging, ignore_errors=True); shutil.copytree(local_export, staging)
+    if file_hash(staging/'model.bin') != file_hash(local_export/'model.bin'):
+        raise IOError('Salinan model CT2 ke Drive tidak valid.')
+    if CT2_MODEL_DIR.exists():
+        shutil.rmtree(CT2_MODEL_DIR)
+    os.replace(staging, CT2_MODEL_DIR)
+    atomic_json(export_marker, {'identity': export_identity, 'model_sha256': file_hash(CT2_MODEL_DIR/'model.bin')})
+print('CT2:', CT2_MODEL_DIR)

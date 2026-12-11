@@ -1,0 +1,18 @@
+{
+  "id": "jevonjustin/asr-whisper-k1-data",
+  "title": "asr-whisper-k1-data",
+  "code_file": "asr-whisper-k1-data.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [],
+  "dataset_sources": [],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image": "",
+  "machine_shape": "None"
+}

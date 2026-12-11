@@ -1,0 +1,337 @@
+#@title Helper data, audit, dan resume
+from pathlib import Path
+from collections import Counter, defaultdict, OrderedDict
+import bisect, gc, hashlib, io, json, math, os, re, shutil, time, unicodedata, uuid
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+import soundfile as sf
+from scipy.signal import resample_poly
+from tqdm.auto import tqdm
+
+SPLITS = ('train', 'validation', 'test')
+SOURCES = ('fleurs', 'ami')
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     allow_nan=False).encode()).hexdigest()
+
+def file_hash(path):
+    result = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b''):
+            result.update(chunk)
+    return result.hexdigest()
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding='utf-8'))
+
+def atomic_json(path, value):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + '.partial-' + uuid.uuid4().hex)
+    try:
+        temp.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+def atomic_jsonl(path, rows):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + '.partial-' + uuid.uuid4().hex)
+    try:
+        with temp.open('w', encoding='utf-8') as handle:
+            for row in rows:
+                handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + '\n')
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+def read_jsonl(path):
+    with Path(path).open(encoding='utf-8') as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+def checked_path(root, relative):
+    root = Path(root).resolve(); candidate = (root / relative).resolve()
+    if not candidate.is_relative_to(root):
+        raise ValueError('Path manifest keluar dari root: ' + str(relative))
+    return candidate
+
+def clean_target(text):
+    # Tidak membuang tag dengan regex umum: tag/filler sumber diaudit terpisah.
+    return re.sub(r'\s+', ' ', unicodedata.normalize('NFC', str(text or ''))).strip().lower()
+
+def mono_16k(audio_bytes):
+    waveform, rate = sf.read(io.BytesIO(audio_bytes), dtype='float32', always_2d=True)
+    if not len(waveform) or not np.isfinite(waveform).all() or rate <= 0:
+        raise ValueError('Audio kosong/non-finite/sample rate invalid')
+    waveform = waveform.mean(axis=1, dtype=np.float32)
+    if rate != 16000:
+        divisor = math.gcd(int(rate), 16000)
+        waveform = resample_poly(waveform, 16000 // divisor, int(rate) // divisor).astype(np.float32)
+    if not np.isfinite(waveform).all() or not len(waveform):
+        raise ValueError('Hasil konversi audio invalid')
+    return np.ascontiguousarray(waveform, dtype=np.float32)
+
+class RawStore:
+    """Baca row hasil notebook 01, bukan hf_row_index di shard sumber."""
+    def __init__(self, root, cache_groups=8):
+        self.root = Path(root); self.files = {}; self.cache = OrderedDict()
+        self.cache_groups = cache_groups
+
+    def row(self, record):
+        relative = record['raw_shard']
+        if relative not in self.files:
+            parquet = pq.ParquetFile(checked_path(self.root, relative))
+            ends = np.cumsum([parquet.metadata.row_group(i).num_rows
+                              for i in range(parquet.num_row_groups)]).tolist()
+            self.files[relative] = (parquet, ends)
+        parquet, ends = self.files[relative]; index = int(record['row_in_shard'])
+        if index < 0 or not ends or index >= ends[-1]:
+            raise IndexError('row_in_shard invalid: ' + record['example_id'])
+        group = bisect.bisect_right(ends, index); key = (relative, group)
+        if key not in self.cache:
+            self.cache[key] = parquet.read_row_group(group, columns=['example_id', 'audio']).to_pylist()
+            while len(self.cache) > self.cache_groups:
+                self.cache.popitem(last=False)
+        self.cache.move_to_end(key)
+        offset = index - (ends[group - 1] if group else 0)
+        row = self.cache[key][offset]
+        if row['example_id'] != record['example_id']:
+            raise ValueError('Manifest/row mismatch: ' + record['example_id'])
+        return row
+
+    def waveform(self, record):
+        return mono_16k(self.row(record)['audio']['bytes'])
+
+def load_download(root, expected_hash=None):
+    root = Path(root); manifests = root / 'datasets/manifests/download_v1'
+    audit = read_json(root / 'datasets/audits/download_v1/download_audit.json')
+    if audit.get('status') != 'download_complete' or not audit.get('ready_for_notebook_02'):
+        raise RuntimeError('Audit notebook 01 belum complete. Jalankan cell audit notebook 01.')
+    config_hash = audit['config_hash']
+    if expected_hash and config_hash != expected_hash:
+        raise ValueError('Konfigurasi download berbeda dari audit yang disetujui.')
+    if digest(read_json(manifests / 'download_config.json')) != config_hash:
+        raise ValueError('download_config.json berubah setelah audit.')
+    records = []
+    for source in SOURCES:
+        for split in SPLITS:
+            rows = read_jsonl(manifests / source / (split + '.jsonl'))
+            expected = next(x for x in audit['summary'] if x['source'] == source and x['split'] == split)
+            if len(rows) != expected['n_saved']:
+                raise ValueError('Coverage manifest berbeda: ' + source + '/' + split)
+            for row in rows:
+                if row['source'] != source or row['split'] != split or row['original_split'] != split:
+                    raise ValueError('Split/sumber manifest berubah.')
+            records.extend(rows)
+    if len({r['example_id'] for r in records}) != len(records):
+        raise ValueError('ID duplikat pada manifest.')
+    jobs = [read_json(p) for p in sorted((manifests / 'jobs').glob('*.json'))]
+    if not jobs or any(j['config_hash'] != config_hash for j in jobs):
+        raise ValueError('State job download tidak cocok.')
+    states = {j['raw_shard']: j for j in jobs}
+    required = {r['raw_shard'] for r in records}
+    if not required.issubset(states):
+        raise ValueError('Ada shard tanpa job terverifikasi.')
+    return audit, records, states, [r for j in jobs for r in j.get('rejected', [])]
+
+def stage_raw(root, local_root, records, states):
+    required = sorted({r['raw_shard'] for r in records})
+    total = sum(states[name]['output_size_bytes'] for name in required)
+    local_root = Path(local_root); local_root.mkdir(parents=True, exist_ok=True)
+    needed = sum(states[name]['output_size_bytes'] for name in required
+                 if not checked_path(local_root, name).exists())
+    if shutil.disk_usage(local_root).free < needed + 2 * 1024**3:
+        raise RuntimeError('Disk lokal Colab tidak cukup untuk salinan raw + margin 2 GiB.')
+    for name in tqdm(required, desc='Verifikasi/salin raw ke disk Colab'):
+        state = states[name]; destination = checked_path(local_root, name)
+        if destination.exists() and destination.stat().st_size == state['output_size_bytes']:
+            if file_hash(destination) == state['output_sha256']:
+                continue
+        source = checked_path(root, name)
+        if not source.exists() or source.stat().st_size != state['output_size_bytes']:
+            raise IOError('Shard Drive hilang/ukuran tidak sesuai: ' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temp = destination.with_name(destination.name + '.partial')
+        shutil.copyfile(source, temp)
+        if file_hash(temp) != state['output_sha256']:
+            temp.unlink(missing_ok=True)
+            raise IOError('Hash raw berbeda: ' + name)
+        os.replace(temp, destination)
+    return total / 2**30
+
+def assert_split_integrity(records):
+    meetings = {s: {r['meeting_id'] for r in records if r['split'] == s
+                   and r['source'] == 'ami' and r.get('meeting_id')} for s in SPLITS}
+    for i, a in enumerate(SPLITS):
+        for b in SPLITS[i+1:]:
+            overlap = meetings[a] & meetings[b]
+            if overlap:
+                raise ValueError('Meeting leakage: ' + repr(sorted(overlap)))
+    hashes = defaultdict(set)
+    for r in records:
+        hashes[r['pcm_sha256']].add(r['split'])
+    return {key for key, splits in hashes.items() if len(splits) > 1}
+
+def preprocess(records, store, tokenizer, destination, preparation_key, download_rejections):
+    destination = Path(destination); destination.mkdir(parents=True, exist_ok=True)
+    cross_split_hashes = assert_split_integrity(records)
+    state_path = destination / 'preprocessing_audit.json'
+    if state_path.exists():
+        previous = read_json(state_path)
+        if previous['preparation_key'] != preparation_key:
+            raise ValueError('Data/aturan preprocessing berubah. Gunakan DATA_VERSION/RUN_ID baru.')
+        if previous.get('status') == 'complete':
+            result = {}
+            for split in SPLITS:
+                path = destination / (split + '.jsonl')
+                if file_hash(path) != previous['manifest_sha256'][split]:
+                    raise ValueError('Manifest beku berubah: ' + split)
+                result[split] = read_jsonl(path)
+            return result, previous
+    frozen, excluded, tag_counter = {s: [] for s in SPLITS}, [], Counter()
+    completed_dir = destination / 'progress'; completed_dir.mkdir(exist_ok=True)
+    groups = defaultdict(list)
+    for record in records:
+        groups[record['raw_shard']].append(record)
+    for shard, rows in tqdm(sorted(groups.items()), desc='Audit/preprocess per shard'):
+        progress_path = completed_dir / (digest(shard)[:20] + '.json')
+        if progress_path.exists():
+            state = read_json(progress_path)
+            if state['preparation_key'] != preparation_key:
+                raise ValueError('Progress preprocessing tidak cocok.')
+        else:
+            good, rejected, tags = [], [], Counter()
+            for record in rows:
+                reason = None
+                try:
+                    waveform = store.waveform(record)
+                    duration = len(waveform) / 16000
+                    text = clean_target(record['text_original'])
+                    label_ids = tokenizer(text).input_ids
+                    if record['pcm_sha256'] in cross_split_hashes:
+                        reason = 'cross_split_pcm_duplicate_quarantined'
+                    elif not 0 < duration <= 30.0:
+                        reason = 'duration_not_in_0_to_30_seconds'
+                    elif not text or not any(c.isalnum() for c in text):
+                        reason = 'empty_or_nonlexical_target'
+                    elif len(label_ids) > 448:
+                        reason = 'label_exceeds_decoder_448_tokens'
+                    if reason is None:
+                        peak = float(np.max(np.abs(waveform)))
+                        rms = float(np.sqrt(np.mean(waveform.astype(np.float64)**2)))
+                        converted = {**record, 'text_train': text, 'duration_s': duration,
+                                     'sample_rate_processed': 16000, 'channels_processed': 1,
+                                     'n_label_tokens': len(label_ids), 'peak': peak, 'rms': rms,
+                                     'low_level_flag': rms < 1e-4,
+                                     'near_full_scale_fraction': float(np.mean(np.abs(waveform) >= .999))}
+                        good.append(converted)
+                        tags.update(re.findall(r'\[[^\]]+\]|<[^>]+>', text))
+                except (ValueError, RuntimeError, sf.LibsndfileError) as error:
+                    reason = type(error).__name__ + ': ' + str(error)
+                if reason:
+                    rejected.append({'example_id': record['example_id'], 'source': record['source'],
+                                     'split': record['split'], 'reason': reason,
+                                     'duration_original_s': record['duration_s'],
+                                     'text_original': record['text_original']})
+            state = {'preparation_key': preparation_key, 'kept': good, 'excluded': rejected,
+                     'tag_counts': dict(tags)}
+            atomic_json(progress_path, state)
+        for record in state['kept']:
+            frozen[record['split']].append(record)
+        excluded.extend(state['excluded']); tag_counter.update(state['tag_counts'])
+    if sum(map(len, frozen.values())) + len(excluded) != len(records):
+        raise ValueError('Coverage preprocessing tidak lengkap.')
+    assert_split_integrity([r for rows in frozen.values() for r in rows])
+    summary, hashes = [], {}
+    for split in SPLITS:
+        frozen[split].sort(key=lambda r: (r['source'], r['example_id']))
+        path = destination / (split + '.jsonl'); atomic_jsonl(path, frozen[split])
+        hashes[split] = file_hash(path)
+        for source in SOURCES:
+            rows = [r for r in frozen[split] if r['source'] == source]
+            if not rows:
+                raise RuntimeError('Split kosong setelah preprocessing: ' + source + '/' + split)
+            summary.append({'source': source, 'split': split, 'n_kept': len(rows),
+                            'hours_kept': sum(r['duration_s'] for r in rows) / 3600,
+                            'n_excluded': sum(r['source'] == source and r['split'] == split for r in excluded),
+                            'low_level_flags': sum(r['low_level_flag'] for r in rows)})
+    atomic_jsonl(destination / 'excluded.jsonl', excluded)
+    atomic_json(destination / 'download_rejections.json', download_rejections)
+    audit = {'status': 'complete', 'preparation_key': preparation_key, 'ready_for_training': True,
+             'manifest_sha256': hashes, 'summary': summary, 'n_excluded': len(excluded),
+             'tag_counts_preserved': dict(tag_counter), 'cross_split_duplicate_hashes': len(cross_split_hashes),
+             'audio_policy': 'raw lossless representation retained; verified mono/resample to 16k on read',
+             'text_policy': 'NFC, lowercase, whitespace only; source tags reported and preserved',
+             'split_policy': 'official splits, no random resplit; cross-split PCM duplicates excluded everywhere'}
+    atomic_json(state_path, audit)
+    return frozen, audit
+
+def score_records(records, normalizer, model_label, split):
+    import jiwer
+    if not records:
+        raise ValueError('Tidak dapat menghitung metrik dari prediksi kosong.')
+    output = []
+    for source in (*SOURCES, 'combined'):
+        selected = [r for r in records if source == 'combined' or r['source'] == source]
+        if not selected:
+            continue
+        refs = [normalizer(r['reference']) for r in selected]
+        preds = [normalizer(r['prediction']) for r in selected]
+        words = jiwer.process_words(refs, preds); chars = jiwer.process_characters(refs, preds)
+        duration = sum(r['duration_s'] for r in selected)
+        elapsed = sum(r.get('inference_s', 0) for r in selected)
+        output.append({'model_label': model_label, 'split': split, 'source': source,
+                       'n_evaluated': len(selected), 'audio_hours': duration / 3600,
+                       'wer_percent': 100 * words.wer, 'cer_percent': 100 * chars.cer,
+                       'substitutions': words.substitutions, 'deletions': words.deletions,
+                       'insertions': words.insertions,
+                       'reference_words': words.hits + words.substitutions + words.deletions,
+                       'empty_outputs': sum(not r['prediction'].strip() for r in selected),
+                       'inference_s': elapsed, 'rtf': elapsed / duration if duration else None})
+    return output
+
+def verify_prediction_cache(path, rows, identity):
+    path = Path(path); meta = path.with_suffix('.meta.json')
+    signature = digest({'identity': identity, 'ids': [r['example_id'] for r in rows]})
+    if meta.exists() and read_json(meta)['signature'] != signature:
+        raise ValueError('Cache prediksi dari data/model lain: ' + str(path))
+    if path.exists() and not meta.exists():
+        raise ValueError('Cache prediksi tanpa identitas: ' + str(path))
+    if not meta.exists():
+        atomic_json(meta, {'signature': signature, 'identity': identity})
+    previous = read_jsonl(path) if path.exists() else []
+    expected = {r['example_id']: r for r in rows}
+    if len({r['example_id'] for r in previous}) != len(previous):
+        raise ValueError('ID prediksi cache duplikat.')
+    for r in previous:
+        if r['example_id'] not in expected or r['reference'] != expected[r['example_id']]['text_original']:
+            raise ValueError('Cache reference berubah.')
+    return previous
+
+def prediction_record(row, prediction, elapsed, **extra):
+    return {'example_id': row['example_id'], 'source': row['source'], 'split': row['split'],
+            'duration_s': row['duration_s'], 'reference': row['text_original'],
+            'text_train': row['text_train'], 'prediction': prediction, 'inference_s': float(elapsed), **extra}
+
+def timestamp_problems(segments, duration, tolerance=.5):
+    problems, previous_end = [], 0.0
+    for segment in segments:
+        start, end = float(segment['start']), float(segment['end'])
+        if not (math.isfinite(start) and math.isfinite(end)):
+            problems.append('non_finite_timestamp')
+        elif not (-.05 <= start <= end <= duration + tolerance):
+            problems.append('timestamp_outside_audio')
+        if math.isfinite(start) and start < previous_end - .05:
+            problems.append('overlapping_or_unordered_timestamp')
+        if math.isfinite(end):
+            previous_end = end
+    return sorted(set(problems))
+
+def fixed_verify_rows(frozen, per_source=100, seed=42):
+    rows = []
+    for source in SOURCES:
+        candidates = [r for r in frozen['validation'] if r['source'] == source]
+        candidates.sort(key=lambda r: hashlib.sha256(f"{seed}|{r['example_id']}".encode()).hexdigest())
+        rows.extend(candidates[:per_source])
+    return rows

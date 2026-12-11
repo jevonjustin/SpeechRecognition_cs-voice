@@ -1,0 +1,19 @@
+{
+  "id": "jevonjustin/speech-recognition",
+  "id_no": 139805591,
+  "title": "Speech Recognition",
+  "code_file": "speech-recognition.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [],
+  "dataset_sources": ["jevonjustin/bitext-customer-support"],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image": "",
+  "machine_shape": "NvidiaTeslaT4"
+}

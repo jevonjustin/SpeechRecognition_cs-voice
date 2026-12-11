@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer Service Voice Assistant</title>
+<link rel="stylesheet" href="/static/app.css?v=en1">
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <h1>Customer Service Voice Assistant</h1>
+    <span class="sub">Ask your question out loud and get an answer</span>
+  </div>
+  <div class="meta tech">
+    <span class="chip" id="chip-model" title="Speech recognition model">model: –</span>
+    <span class="chip" id="chip-preset" title="Decoding preset">preset: –</span>
+    <span class="chip" id="chip-source" title="Audio source">source: –</span>
+    <span class="chip" id="chip-thr" title="Intent confidence threshold">threshold: –</span>
+    <span class="chip" id="chip-rtt" title="Network round trip between browser and server (latest)" hidden>RTT –</span>
+  </div>
+  <button id="btn-details" class="btn small" aria-pressed="false" title="Show or hide technical details">Show details</button>
+  <div class="status" id="status" data-state="loading" aria-live="polite">
+    <span class="rec-dot" aria-hidden="true"></span>
+    <span class="status-label" id="status-label">Server loading</span>
+  </div>
+</header>
+
+<div class="privacy" id="privacy" hidden>Your audio is sent to this server only to turn your speech into text, and it
+  is not stored. The text of your questions and the assistant's answers is logged to evaluate the system.</div>
+
+<section class="controls">
+  <button id="btn-start" class="btn primary" disabled>Start</button>
+  <button id="btn-stop" class="btn" disabled>Stop</button>
+  <div class="meter" title="Microphone level (dBFS)">
+    <div class="meter-track"><div class="meter-fill" id="meter-fill"></div></div>
+    <span class="meter-val" id="meter-val">– dB</span>
+  </div>
+  <span class="status-msg" id="status-msg"></span>
+  <button id="btn-quit" class="btn ghost" title="Shut down the speech server and the app">Quit</button>
+</section>
+
+<main id="conv" class="conv">
+  <div class="empty" id="empty">Press <b>Start</b> and speak. If your browser asks, allow microphone access. Your words
+    appear in grey while you talk. When you pause, your message is sent and the assistant answers on the right.</div>
+</main>
+
+<footer class="foot tech">
+  <span><b>First partial</b>: from the start of speech (client voice detection) to the first text from the server.</span>
+  <span><b>Final</b>: from the end of speech to the final text; includes the <span id="foot-t">0.8</span> s pause that ends a turn.</span>
+  <span><b>Total response</b> (details panel): from the end of speech until the backend sends the reply.</span>
+  <span id="foot-log"></span>
+</footer>
+<script src="/static/app.js?v=en1"></script>
+</body>
+</html>

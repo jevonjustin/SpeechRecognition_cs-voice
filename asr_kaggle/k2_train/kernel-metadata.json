@@ -1,0 +1,20 @@
+{
+  "id": "jevonjustin/asr-whisper-k2-train",
+  "title": "asr-whisper-k2-train",
+  "code_file": "asr-whisper-k2-train.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [],
+  "dataset_sources": [],
+  "kernel_sources": [
+    "jevonjustin/asr-whisper-k1-data"
+  ],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image": "",
+  "machine_shape": "NvidiaTeslaT4"
+}

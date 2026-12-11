@@ -1,0 +1,122 @@
+{
+  "_about": "Template balasan agen (Tahap B, gaya FAQ). Dibuat oleh AI (Claude Code), PERLU DITINJAU mahasiswa. Aplikasi memproses tiap giliran sendiri-sendiri (tanpa konteks, tanpa backend pesanan/email/agen), jadi template intent tidak bertanya balik, tidak meminta informasi, dan tidak menjanjikan tindakan sistem; isinya langkah yang bisa dilakukan customer sendiri dengan nama menu umum (My Orders, Account Settings, Help Center). 'reply' tanpa placeholder; 'reply_with_number' (opsional) wajib memuat {number}. Tanpa nama toko, tanpa angka, tanpa tanda tanya, maksimal 40 kata. smalltalk: dicocokkan SEBELUM classifier, hanya bila text_norm giliran (maks 4 kata) sama persis dengan salah satu frasa.",
+  "intents": {
+    "cancel_order": {
+      "reply": "You can cancel an order yourself: go to My Orders, open the order, and select Cancel Order. If that option is not shown, the order has already been processed and you can request a return instead.",
+      "reply_with_number": "For order {number}, go to My Orders, open that order, and select Cancel Order. If that option is not shown, the order has already been processed and you can request a return instead."
+    },
+    "change_order": {
+      "reply": "To change an order, go to My Orders, open the order, and select Edit Order to add, remove, or update items. Orders that are already being prepared for shipping can no longer be edited.",
+      "reply_with_number": "For order {number}, go to My Orders, open that order, and select Edit Order to add, remove, or update items. Orders that are already being prepared for shipping can no longer be edited."
+    },
+    "change_shipping_address": {
+      "reply": "To change the delivery address of an order, go to My Orders, open the order, and select Change Address. The address can only be changed before the order ships."
+    },
+    "check_cancellation_fee": {
+      "reply": "Any cancellation fee that applies is shown before you confirm: go to My Orders, open the order, and select Cancel Order to see the details. Our general terms are listed in the Help Center under Cancellations."
+    },
+    "check_invoice": {
+      "reply": "You can view your invoices in My Orders: open the order and select View Invoice to see the items, charges, and payment details.",
+      "reply_with_number": "For invoice {number}, go to My Orders, open the matching order, and select View Invoice to see the items, charges, and payment details."
+    },
+    "check_payment_methods": {
+      "reply": "All payment methods we accept are shown on the checkout page and in the Help Center under Payments. You can manage your saved cards and other methods in Account Settings under Payment Methods."
+    },
+    "check_refund_policy": {
+      "reply": "Our refund policy is described in the Help Center under Returns and Refunds, including which items qualify and what condition they must be in. You can start a return from My Orders."
+    },
+    "complaint": {
+      "reply": "We're sorry about your experience. You can submit a complaint through the Contact Us form in the Help Center; describe what happened and add your order details and any photos so our team can review it."
+    },
+    "contact_customer_service": {
+      "reply": "You can reach our customer service team through the Contact Us page in the Help Center, which lists the available channels, such as chat, email, and phone, along with their opening hours."
+    },
+    "contact_human_agent": {
+      "reply": "To talk to a person, open the Contact Us page in the Help Center and choose live chat or phone, where a customer service agent can help you."
+    },
+    "create_account": {
+      "reply": "To create an account, select Sign Up at the top of the page, enter your name, email address, and a password, then confirm your email with the link sent to you."
+    },
+    "delete_account": {
+      "reply": "To delete your account, go to Account Settings, select Close Account, and follow the confirmation steps. Deleting an account is permanent, so download any invoices you need first."
+    },
+    "delivery_options": {
+      "reply": "The delivery options available for your address, such as standard or express shipping, are shown at checkout. You can also find an overview in the Help Center under Shipping."
+    },
+    "delivery_period": {
+      "reply": "You can find the estimated delivery date in My Orders: open the order to see its expected arrival and tracking updates. General delivery times are listed in the Help Center under Shipping.",
+      "reply_with_number": "For order {number}, open it in My Orders to see the estimated delivery date and tracking updates. General delivery times are listed in the Help Center under Shipping."
+    },
+    "edit_account": {
+      "reply": "You can update your name, email address, phone number, and password in Account Settings. Select Edit next to the detail you want to change, then save your changes."
+    },
+    "get_invoice": {
+      "reply": "To get a copy of your invoice, go to My Orders, open the order, and select Download Invoice to save it as a PDF.",
+      "reply_with_number": "For invoice {number}, go to My Orders, open the matching order, and select Download Invoice to save a copy as a PDF."
+    },
+    "get_refund": {
+      "reply": "To request a refund, go to My Orders, open the order, select Return or Refund, and choose the items and the reason. You can follow the progress of your request on the same page.",
+      "reply_with_number": "For order {number}, open it in My Orders, select Return or Refund, and choose the items and the reason. You can follow the progress of your request on the same page."
+    },
+    "newsletter_subscription": {
+      "reply": "You can subscribe to or unsubscribe from our newsletter in Account Settings under Email Preferences. You can also unsubscribe with the link at the bottom of any newsletter email."
+    },
+    "payment_issue": {
+      "reply": "If a payment failed or was charged incorrectly, check the payment status in My Orders and your card details in Account Settings under Payment Methods. If the problem continues, contact us through the Help Center."
+    },
+    "place_order": {
+      "reply": "To place an order, add the items you want to your cart, select Checkout, choose your delivery address and payment method, and then confirm the order."
+    },
+    "recover_password": {
+      "reply": "To reset your password, select Forgot Password on the sign-in page and enter the email address registered to your account, then follow the reset link in the email you receive."
+    },
+    "registration_problems": {
+      "reply": "If you can't sign up, check that your email address isn't already registered and that your password meets the requirements shown on the form. The Help Center under Account has more troubleshooting steps."
+    },
+    "review": {
+      "reply": "Thank you for wanting to share your feedback. You can review a purchase from My Orders by opening the order and selecting Write a Review, or send general feedback through the Help Center."
+    },
+    "set_up_shipping_address": {
+      "reply": "To add a shipping address, go to Account Settings, select Addresses, and then Add New Address. You can also set it as your default address for future orders."
+    },
+    "switch_account": {
+      "reply": "To switch to a different account type, go to Account Settings and select Account Type, where you can compare the available plans and change yours."
+    },
+    "track_order": {
+      "reply": "You can track your order in My Orders: open the order and select Track Package to see its current status and the latest delivery updates.",
+      "reply_with_number": "For order {number}, go to My Orders, open that order, and select Track Package to see its current status and the latest delivery updates."
+    },
+    "track_refund": {
+      "reply": "You can check the status of a refund in My Orders: open the order and look under Returns and Refunds to see whether it is still being processed or has been completed.",
+      "reply_with_number": "For order {number}, open it in My Orders and look under Returns and Refunds to see whether the refund is still being processed or has been completed."
+    }
+  },
+  "fallbacks": {
+    "low_confidence": {
+      "reply": "Sorry, I'm not sure I understood your request. Could you say it another way, for example \"I want to track my order\" or \"I need a copy of my invoice\"?"
+    },
+    "empty_input": {
+      "reply": "Sorry, I didn't catch that. Could you please say it again?"
+    },
+    "error": {
+      "reply": "Sorry, something went wrong on our side while handling your request. Please try again in a moment."
+    }
+  },
+  "smalltalk": {
+    "greeting": {
+      "phrases": ["hello", "hi", "hey", "hello there", "hi there", "hey there", "good morning", "good afternoon",
+                  "good evening", "hello good morning", "hi good morning", "hello good afternoon", "hello good evening"],
+      "reply": "Hello, welcome to our customer service. You can ask about orders, refunds, invoices, or your account, for example \"I want to track my order\" or \"I need a copy of my invoice\"."
+    },
+    "thanks": {
+      "phrases": ["thank you", "thanks", "thank you very much", "thank you so much", "thanks a lot", "many thanks",
+                  "ok thank you", "okay thank you", "ok thanks", "okay thanks", "great thanks", "great thank you"],
+      "reply": "You're welcome. If you need help with anything else, just say what you need."
+    },
+    "goodbye": {
+      "phrases": ["bye", "goodbye", "good bye", "bye bye", "see you", "see you later", "thats all", "that is all",
+                  "thats all thanks", "thats all thank you", "no thats all", "have a nice day", "have a good day"],
+      "reply": "Thank you for contacting our store. Have a great day."
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "jevonjustin/asr-whisper-k3-ct2-eval",
+  "title": "asr-whisper-k3-ct2-eval",
+  "code_file": "asr-whisper-k3-ct2-eval.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [],
+  "dataset_sources": [],
+  "kernel_sources": [
+    "jevonjustin/asr-whisper-k1-data",
+    "jevonjustin/asr-whisper-k2-train"
+  ],
+  "competition_sources": [],
+  "model_sources": [],
+  "docker_image": "",
+  "machine_shape": "None"
+}

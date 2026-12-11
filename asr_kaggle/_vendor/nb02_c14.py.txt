@@ -1,0 +1,12 @@
+set_seed(SEED)
+processor = WhisperProcessor.from_pretrained(MODEL_ID, revision=MODEL_REVISION)
+normalizer = EnglishTextNormalizer(processor.tokenizer.english_spelling_normalizer)
+PREPARATION_CONFIG = {'version': 'prepared_v1', 'download_hash': download_audit['config_hash'],
+                      'input_manifest_digest': digest(raw_records), 'model_revision': MODEL_REVISION,
+                      'sample_rate': 16000, 'mono': True, 'max_duration_s': 30.0,
+                      'max_label_tokens': 448, 'text_rule': 'NFC_lowercase_whitespace_preserve_tags',
+                      'split_rule': 'official_split_quarantine_cross_split_pcm_duplicates',
+                      'transformers': metadata.version('transformers'),
+                      'scipy': metadata.version('scipy'), 'soundfile': metadata.version('soundfile')}
+PREPARATION_KEY = digest(PREPARATION_CONFIG)
+print('Preparation key:', PREPARATION_KEY)

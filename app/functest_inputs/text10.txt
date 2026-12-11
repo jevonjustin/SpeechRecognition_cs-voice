@@ -1,0 +1,11 @@
+# Uji teks Tahap B: 5 reference_text eval_cs/sentences.csv (cs01, cs09, cs18, cs31, cs51) + 5 kalimat di luar 27 intent
+I would like to cancel purchase 48213, I need help
+check invoice from last month
+help me talk to customer support
+I need assistance downloading invoice 12588
+I want to track purchase 48213, I need help
+what's the weather today
+hello
+can you recommend a laptop
+tell me a joke
+what time does the football match start tonight

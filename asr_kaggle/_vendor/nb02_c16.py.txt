@@ -1,0 +1,11 @@
+frozen, preprocessing_audit = preprocess(raw_records, store, processor.tokenizer, PREPARED_DIR,
+                                        PREPARATION_KEY, download_rejections)
+atomic_json(PREPARED_DIR / 'preparation_config.json', PREPARATION_CONFIG)
+atomic_json(REPORTS / 'preprocessing_audit.json', preprocessing_audit)
+display(pd.DataFrame(preprocessing_audit['summary']))
+print('Dikeluarkan saat preprocessing:', preprocessing_audit['n_excluded'])
+print('Tag dipertahankan:', preprocessing_audit['tag_counts_preserved'])
+display(pd.DataFrame(read_jsonl(PREPARED_DIR / 'excluded.jsonl')).head(20))
+for split in SPLITS:
+    print(split, ':', len(frozen[split]), 'audio,', round(sum(r['duration_s'] for r in frozen[split])/3600, 3), 'jam')
+print('Siap training:', preprocessing_audit['ready_for_training'])

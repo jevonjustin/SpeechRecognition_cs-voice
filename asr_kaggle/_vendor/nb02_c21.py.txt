@@ -1,0 +1,4 @@
+baseline_validation_records, baseline_validation_scores = hf_predictions(
+    MODEL_ID, frozen['validation'], 'baseline_hf', 'validation', revision=MODEL_REVISION,
+    batch_size=EVAL_BATCH_SIZE)
+display(pd.DataFrame(baseline_validation_scores))

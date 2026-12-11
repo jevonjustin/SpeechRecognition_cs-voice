@@ -1,0 +1,24 @@
+DECODE_CONFIG = {'beam_size': GENERATION_BEAMS, 'max_new_tokens': 440, 'temperature': 0.0,
+                 'condition_on_previous_text': False, 'vad_filter': False,
+                 'hf_timestamps': False, 'ct2_scoring_timestamps': False,
+                 'ct2_timestamp_diagnostic': True}
+TRAIN_CONFIG = {'run_mode': RUN_MODE, 'model_id': MODEL_ID, 'model_revision': MODEL_REVISION,
+                'preparation_key': PREPARATION_KEY, 'manifest_sha256': preprocessing_audit['manifest_sha256'],
+                'seed': SEED, 'batch_size': TRAIN_BATCH_SIZE, 'gradient_accumulation': GRADIENT_ACCUMULATION,
+                'eval_batch_size': EVAL_BATCH_SIZE, 'epochs': MAX_EPOCHS, 'max_steps': -1,
+                'learning_rate': LEARNING_RATE, 'warmup_ratio': .05, 'precision': 'fp16',
+                'gradient_checkpointing': True, 'checkpoint_metric': 'macro_wer',
+                'early_stopping_patience': 2, 'eval_strategy': 'epoch', 'save_strategy': 'epoch',
+                'recovery_save_steps': RECOVERY_SAVE_STEPS, 'decode': DECODE_CONFIG,
+                'ct2_verify_per_source': CT2_VERIFY_PER_SOURCE, 'ct2_timestamp_tolerance_s': CT2_TIMESTAMP_TOLERANCE_S,
+                'max_ct2_wer_drift_pp': MAX_CT2_WER_DRIFT_PP,
+                'transformers': metadata.version('transformers'), 'torch': torch.__version__,
+                'ctranslate2': metadata.version('ctranslate2'), 'faster_whisper': metadata.version('faster-whisper')}
+RUN_FINGERPRINT = digest(TRAIN_CONFIG)
+run_config_path = RUN_DIR / 'run_config.json'
+if run_config_path.exists() and read_json(run_config_path)['run_fingerprint'] != RUN_FINGERPRINT:
+    raise ValueError('Konfigurasi run berubah. Pulihkan konfigurasi lama atau gunakan RUN_ID baru.')
+atomic_json(run_config_path, {'run_fingerprint': RUN_FINGERPRINT, 'config': TRAIN_CONFIG})
+steps_per_epoch = math.ceil(math.ceil(len(frozen['train']) / TRAIN_BATCH_SIZE) / GRADIENT_ACCUMULATION)
+print('Optimizer step/epoch sekitar:', steps_per_epoch, '| maksimum:', steps_per_epoch * MAX_EPOCHS)
+print('Run fingerprint:', RUN_FINGERPRINT)

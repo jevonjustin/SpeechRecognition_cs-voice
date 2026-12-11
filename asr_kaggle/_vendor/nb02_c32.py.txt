@@ -1,0 +1,26 @@
+import jiwer
+baseline = {r['source']:r for r in baseline_test_scores}
+finetuned = {r['source']:r for r in fine_test_scores}
+delta = {s:finetuned[s]['wer_percent']-baseline[s]['wer_percent'] for s in (*SOURCES,'combined')}
+quality_decision = {'run_fingerprint': RUN_FINGERPRINT, 'test_wer_delta_pp': delta,
+                    'ami_improved': delta['ami'] < 0, 'fleurs_regression_within_1pp': delta['fleurs'] <= 1.0,
+                    'offline_target_met': delta['ami'] < 0 and delta['fleurs'] <= 1.0,
+                    'ct2_gate_passed': ct2_gate['passed'], 'laptop_benchmark_done': False,
+                    'live_latency_test_done': False, 'cs_domain_accuracy_proven': False}
+atomic_json(REPORTS / 'quality_decision.json', quality_decision)
+errors = []
+for r in fine_test_records:
+    sentence = jiwer.process_words(normalizer(r['reference']), normalizer(r['prediction']))
+    errors.append({**{k:v for k,v in r.items() if k not in ['segments']},
+                   'sentence_wer_percent': 100*sentence.wer,
+                   'short_under_2s': r['duration_s'] < 2,
+                   'contains_digit': bool(re.search(r'\d',r['reference'])),
+                   'contains_negation': bool(re.search(r"\b(?:no|not|never|cannot|can't|don't|doesn't|didn't)\b", r['reference'].lower()))})
+errors_table = pd.DataFrame(errors).sort_values('sentence_wer_percent', ascending=False)
+errors_table.to_csv(REPORTS / 'finetuned_test_error_analysis.csv', index=False)
+display(errors_table[['source','duration_s','reference','prediction','sentence_wer_percent']].head(20))
+for source in SOURCES:
+    print('Sampel untuk ditinjau:', source)
+    display(pd.DataFrame([r for r in ct2_verify_records if r['source']==source])[
+                         ['reference','prediction','duration_s']].head(10))
+print(quality_decision)

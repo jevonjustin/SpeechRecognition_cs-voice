@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.ipynb_checkpoints/
+
+# virtual environments
+.venv/
+eval_cs/.venv-eval/
+eval_cs/.venv-live/
+
+# models (download with scripts/download_models.py)
+artifacts/
+
+# data, recordings and logs (personal or third-party data; never commit)
+Datasets/
+splits/*.csv
+eval_cs/recordings/
+eval_cs/noise/
+eval_cs/derived/
+eval_cs/results/
+app/functest_results/
+logs/
+
+# local progress/audit logs written by eval_cs/common.py (LOG_DIR) and scripts/dedup_split.py
+.orkestrasi/
+
+# build outputs
+deploy/space/
+deploy/azure/dist/
+
+# secrets
+.env
+*.pem
+kaggle.json

@@ -1,0 +1,55 @@
+id,intent,group,instruction,reference_text,read_hint,text_norm,test_row,flags,tier,review
+cs01,cancel_order,contains_number,"I would like to cancel purchase 48213, I need help","I would like to cancel purchase 48213, I need help",baca angka per digit: four eight two one three,i would like to cancel purchase order number i need help,685,BCLP,2,"pengganti test_row 247: kalimat ber-{{Order Number}} diisi 48213 (seed 42, 24 kandidat); text_norm asli dataset; konvensi angka A: angka tanpa '#', dibaca per digit"
+cs02,cancel_order,standard,"I purchased some item, help canceling one of the orders","I purchased some item, help canceling one of the orders",,i purchased some item help canceling one of the orders,1172,BCLM,2,kata langka di train: orders
+cs03,change_order,standard,remove item from order,remove item from order,,remove item from order,151,BK,3,panjang di bawah 5 kata
+cs04,change_order,standard,remove something from order,remove something from order,,remove something from order,1486,BK,3,panjang di bawah 5 kata
+cs05,change_shipping_address,standard,I am trying to change my address,I am trying to change my address,,i am trying to change my address,2034,BL,1,
+cs06,change_shipping_address,standard,i need help trying to edit my shipping address,i need help trying to edit my shipping address,,i need help trying to edit my shipping address,2064,BLQ,1,
+cs07,check_cancellation_fee,standard,assistance checking the early termination fees,assistance checking the early termination fees,,assistance checking the early termination fees,653,BLM,1,
+cs08,check_cancellation_fee,standard,where to check the termination charges?,where to check the termination charges?,,where to check the termination charges,1037,BILM,1,
+cs09,check_invoice,standard,check invoice from last month,check invoice from last month,,check invoice from last month,9,BK,1,
+cs10,check_invoice,standard,check invoices from last purchase,check invoices from last purchase,,check invoices from last purchase,2119,BKM,1,
+cs11,check_payment_methods,standard,I want assistance listing your allowed payment methods,I want assistance listing your allowed payment methods,,i want assistance listing your allowed payment methods,2109,BL,1,
+cs12,check_payment_methods,standard,i have got to see the available payment modalities,i have got to see the available payment modalities,,i have got to see the available payment modalities,2367,BLQ,1,
+cs13,check_refund_policy,standard,I need help seeing in which cases can I ask to be reimbursed,I need help seeing in which cases can I ask to be reimbursed,,i need help seeing in which cases can i ask to be reimbursed,1159,BL,1,
+cs14,check_refund_policy,standard,I try to see in what cases can I ask to be refunded,I try to see in what cases can I ask to be refunded,,i try to see in what cases can i ask to be refunded,1646,BL,1,
+cs15,complaint,standard,lodge customer complaint against your organization,lodge customer complaint against your organization,,lodge customer complaint against your organization,1130,BKL,1,
+cs16,complaint,standard,can I make a consumer reclamation against your organization?,can I make a consumer reclamation against your organization?,,can i make a consumer reclamation against your organization,1958,BIL,1,
+cs17,contact_customer_service,standard,how do I check at what time I can call customer assistance?,how do I check at what time I can call customer assistance?,,how do i check at what time i can call customer assistance,1141,BIL,1,
+cs18,contact_customer_service,standard,help me talk to customer support,help me talk to customer support,,help me talk to customer support,2306,BL,1,
+cs19,contact_human_agent,standard,I cannot talk to a person,I cannot talk to a person,,i cannot talk to a person,1203,BEL,1,
+cs20,contact_human_agent,standard,I don't know what I need to do to chat with an operator,I don't know what I need to do to chat with an operator,,i dont know what i need to do to chat with an operator,1597,BL,1,
+cs21,create_account,standard,where could I create a standard account for my daughter?,where could I create a standard account for my daughter?,,where could i create a standard account for my daughter,1702,BILP,1,
+cs22,create_account,standard,I need to create a pro account,I need to create a pro account,,i need to create a pro account,2324,B,1,
+cs23,delete_account,standard,i no longer use the pro account I'm trying to delete it,i no longer use the pro account I'm trying to delete it,,i no longer use the pro account im trying to delete it,2317,BCELQ,1,
+cs24,delete_account,standard,need to remove the platinum account,need to remove the platinum account,,need to remove the platinum account,2368,BLQ,1,
+cs25,delivery_options,standard,help me see the methods for shipment,help me see the methods for shipment,,help me see the methods for shipment,140,BL,1,
+cs26,delivery_options,standard,help me to see what delivery options I can choose,help me to see what delivery options I can choose,,help me to see what delivery options i can choose,1645,BLM,1,
+cs27,delivery_period,standard,I need to see how soon can I expect my purchase,I need to see how soon can I expect my purchase,,i need to see how soon can i expect my purchase,977,BL,1,
+cs28,delivery_period,standard,help me seeing how long it takes for the delivery to arrive,help me seeing how long it takes for the delivery to arrive,,help me seeing how long it takes for the delivery to arrive,1576,BL,1,
+cs29,edit_account,standard,i have got to modify the details on my account help me,i have got to modify the details on my account help me,,i have got to modify the details on my account help me,1703,BCLMQ,1,
+cs30,edit_account,standard,what do I have to do to change my user data?,what do I have to do to change my user data?,,what do i have to do to change my user data,1988,BIL,1,
+cs31,get_invoice,contains_number,I need assistance downloading invoice #12588,I need assistance downloading invoice 12588,baca angka per digit: one two five eight eight,i need assistance downloading invoice 12588,94,BL,2,"memuat angka; konvensi angka A: angka tanpa '#', dibaca per digit"
+cs32,get_invoice,contains_number,what do i need to do to get the bill #85632,what do i need to do to get the bill 85632,baca angka per digit: eight five six three two,what do i need to do to get the bill 85632,291,BILQ,2,"memuat angka; konvensi angka A: angka tanpa '#', dibaca per digit"
+cs33,get_refund,standard,I have to receive my money back,I have to receive my money back,,i have to receive my money back,182,BL,1,
+cs34,get_refund,standard,need help requesting a reimbursement,need help requesting a reimbursement,,need help requesting a reimbursement,1193,BLQ,1,
+cs35,newsletter_subscription,standard,I want assistance to subscribe to your company newsletter,I want assistance to subscribe to your company newsletter,,i want assistance to subscribe to your company newsletter,107,B,1,"pengganti test_row 555 (kata kasar): tier 1 tanpa kata kasar (seed 42, 60 kandidat)"
+cs36,newsletter_subscription,standard,i want assistance unsubscribing from the newsletter,i want assistance unsubscribing from the newsletter,,i want assistance unsubscribing from the newsletter,2288,BLQ,1,
+cs37,payment_issue,standard,could you help me inform of troubles with payment?,could you help me inform of troubles with payment?,,could you help me inform of troubles with payment,1358,BILMP,1,
+cs38,payment_issue,standard,want assistance solving a payment issue,want assistance solving a payment issue,,want assistance solving a payment issue,2263,BQ,1,
+cs39,place_order,standard,how do I acquire several articles?,how do I acquire several articles?,,how do i acquire several articles,1389,BILM,1,
+cs40,place_order,standard,is it possible to make an order,is it possible to make an order,,is it possible to make an order,2264,BIQ,1,
+cs41,recover_password,standard,"I forgot my user profile PIN, could I recover it?","I forgot my user profile PIN, could I recover it?",,i forgot my user profile pin could i recover it,1475,BCILP,1,
+cs42,recover_password,standard,how do I restore the PIN code of my user account?,how do I restore the PIN code of my user account?,,how do i restore the pin code of my user account,2313,BIL,1,
+cs43,registration_problems,standard,where to notify of problems with sign-up?,where to notify of problems with sign-up?,,where to notify of problems with signup,1009,BILM,1,
+cs44,registration_problems,standard,can I report a problem with a signup?,can I report a problem with a signup?,,can i report a problem with a signup,1556,BIL,1,
+cs45,review,standard,I want help to submit feedback for your products,I want help to submit feedback for your products,,i want help to submit feedback for your products,1694,BL,1,
+cs46,review,standard,assistance to send some feedback about your products,assistance to send some feedback about your products,,assistance to send some feedback about your products,2224,BL,1,
+cs47,set_up_shipping_address,standard,I do not know what to do to submit my new shipping address,I do not know what to do to submit my new shipping address,,i do not know what to do to submit my new shipping address,859,BEL,1,
+cs48,set_up_shipping_address,standard,I need assistance to enter the new shipping address,I need assistance to enter the new shipping address,,i need assistance to enter the new shipping address,1302,BL,1,
+cs49,switch_account,standard,help to use the standard account,help to use the standard account,,help to use the standard account,1723,B,1,
+cs50,switch_account,standard,"I have got to use the gold profile, I need assistance","I have got to use the gold profile, I need assistance",,i have got to use the gold profile i need assistance,1880,BCL,1,
+cs51,track_order,contains_number,"I want to track purchase 48213, I need help","I want to track purchase 48213, I need help",baca angka per digit: four eight two one three,i want to track purchase order number i need help,1382,BCL,2,"pengganti test_row 1035: kalimat ber-{{Order Number}} diisi 48213 (seed 42, 42 kandidat); text_norm asli dataset; konvensi angka A: angka tanpa '#', dibaca per digit"
+cs52,track_order,standard,i dont know how i can check the eta of my last delivery,i don't know how i can check the eta of my last delivery,,i dont know how i can check the eta of my last delivery,2248,BLQ,2,chat-speak: dont
+cs53,track_refund,standard,how do i know if there are any updates on my rebate,how do i know if there are any updates on my rebate,,how do i know if there are any updates on my rebate,448,BILMQ,1,
+cs54,track_refund,standard,I don't know what to do to see my reimbursement status,I don't know what to do to see my reimbursement status,,i dont know what to do to see my reimbursement status,1546,BL,1,

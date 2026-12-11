@@ -1,0 +1,14 @@
+# Uji teks Tahap B (FAQ + smalltalk): 10 kalimat text10.txt + hello, thank you, bye
+I would like to cancel purchase 48213, I need help
+check invoice from last month
+help me talk to customer support
+I need assistance downloading invoice 12588
+I want to track purchase 48213, I need help
+what's the weather today
+hello
+can you recommend a laptop
+tell me a joke
+what time does the football match start tonight
+hello
+thank you
+bye

@@ -1,0 +1,12 @@
+baseline_test_records, baseline_test_scores = hf_predictions(MODEL_ID, frozen['test'], 'baseline_hf',
+                        'test', revision=MODEL_REVISION, batch_size=EVAL_BATCH_SIZE)
+fine_test_records, fine_test_scores = hf_predictions(HF_MODEL_DIR, frozen['test'], 'finetuned_hf',
+                                                     'test', batch_size=EVAL_BATCH_SIZE)
+ct2_test_records, ct2_test_scores = ct2_predictions(frozen['test'], 'finetuned_ct2_int8', 'test')
+test_scores = baseline_test_scores + fine_test_scores + ct2_test_scores
+atomic_json(REPORTS / 'final_test_metrics.json', test_scores)
+test_table = pd.DataFrame(test_scores)
+test_table.to_csv(REPORTS / 'final_test_metrics.csv', index=False)
+display(test_table[['model_label', 'source', 'n_evaluated', 'audio_hours', 'wer_percent', 'cer_percent',
+                    'substitutions', 'deletions', 'insertions', 'empty_outputs', 'rtf']])
+print('RTF HF: batch GPU. RTF CT2: CPU Colab. Keduanya bukan benchmark laptop target.')

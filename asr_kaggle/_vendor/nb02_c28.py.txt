@@ -1,0 +1,22 @@
+verify_rows = fixed_verify_rows(frozen, CT2_VERIFY_PER_SOURCE, SEED)
+atomic_jsonl(REPORTS / 'ct2_verify_selection.jsonl', verify_rows)
+hf_verify_records, hf_verify_scores = hf_predictions(HF_MODEL_DIR, verify_rows, 'finetuned_hf_verify',
+                                                    'validation', batch_size=EVAL_BATCH_SIZE)
+ct2_verify_records, ct2_verify_scores = ct2_predictions(verify_rows, 'finetuned_ct2_verify', 'validation')
+timestamp_records, timestamp_scores = ct2_predictions(verify_rows, 'ct2_timestamp_diagnostic',
+                                                       'validation', timestamps=True)
+hf_by_source = {r['source']:r for r in hf_verify_scores}
+drifts = {r['source']: r['wer_percent']-hf_by_source[r['source']]['wer_percent'] for r in ct2_verify_scores}
+flagged = [r for r in timestamp_records if r['problems']]
+ct2_gate = {'status': 'checked', 'run_fingerprint': RUN_FINGERPRINT,
+            'passed': all(v <= MAX_CT2_WER_DRIFT_PP for v in drifts.values()) and not flagged,
+            'n_validation': len(verify_rows), 'wer_drift_pp_by_source': drifts,
+            'allowed_drift_pp': MAX_CT2_WER_DRIFT_PP, 'timestamp_end_tolerance_s': CT2_TIMESTAMP_TOLERANCE_S,
+            'n_flagged': len(flagged), 'flagged_example_ids': [r['example_id'] for r in flagged],
+            'human_review_approved': False, 'human_review_note': 'Isi laporan perlu ditinjau; bukan otomatis disetujui.'}
+atomic_json(REPORTS / 'ct2_verification.json', ct2_gate)
+display(pd.DataFrame(hf_verify_scores + ct2_verify_scores))
+print(ct2_gate)
+display(pd.DataFrame([{'example_id':r['example_id'], 'reference':r['reference'],
+                      'prediction':r['prediction'], 'problems':r['problems'],
+                      'duration_s':r['duration_s'], 'segments':r['segments']} for r in flagged]).head(20))
