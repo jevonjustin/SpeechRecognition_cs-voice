@@ -10,8 +10,9 @@ Built as the final project for COMP6822001 Speech Recognition (BINUS University)
 
 ![Default view](docs/screenshots/ui_default.png)
 
-With **Show details** the UI also shows the model, decoding preset, intent, confidence, top-3 intents and per-turn
-latency:
+With **Details** (or by clicking any intent tag), the UI also shows the model, decoding preset, audio source, confidence
+threshold, top-3 intents, and per-turn latency. The conversation sidebar can be resized by dragging its left edge
+(double-click to reset):
 
 ![Details view](docs/screenshots/ui_details.png)
 
@@ -81,8 +82,9 @@ needed by the app).
 ## Running on the laptop
 
 Run from the repository root. The command starts the ASR server as a child process, starts the backend at
-http://127.0.0.1:8765 and opens the browser. The status shows **Server loading** until the models are ready, then
-**Ready**; press **Start** and speak. Stop with **Ctrl+C** in the terminal or **Quit** in the UI (both also stop the
+http://127.0.0.1:8765 and opens the browser. The stage shows **Loading assistant…** until the models are ready, then
+**Ready when you are**; press **Start conversation** (or **Space**) and speak, use the mute button (or **M**) in browser
+mode, and press **End conversation** when done. Stop the server with **Ctrl+C** in the terminal (which also stops the
 ASR server).
 
 **Laptop microphone**
@@ -110,7 +112,7 @@ data. Summarize a session with `eval_cs\.venv-eval\Scripts\python.exe -m app.log
 
 ## Sharing from the laptop with a Cloudflare quick tunnel
 
-Hosting mode (`--hosting`, requires `--source browser`) allows one user at a time, hides and refuses **Quit**, refuses
+Hosting mode (`--hosting`, requires `--source browser`) allows one user at a time, refuses `POST /api/quit`, refuses
 `--save-audio`, shows a privacy banner and protects `GET /admin/logs` with a token. A Cloudflare quick tunnel gives a
 public `https://<random>.trycloudflare.com` address that forwards to `http://127.0.0.1:8765`; no Cloudflare account,
 port forwarding or firewall change is needed. Install once with `winget install --id Cloudflare.cloudflared`.
