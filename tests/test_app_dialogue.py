@@ -170,6 +170,16 @@ def test_retry_then_give_up(dbook, book):
     assert dlg.pending is None
 
 
+def test_repeated_request_without_number_gets_general_answer(dbook, book):
+    # bug laporan pengguna: permintaan yang diulang dibalas "Sorry, I didn't catch an order number"
+    dlg = new(dbook, book)
+    assert turn(dlg, book, "I need a copy of my invoice")["dialogue"]["step"] == "ask_number"
+    r = turn(dlg, book, "I need a copy of my invoice.")
+    assert r["dialogue"]["step"] == "number_skipped" and r["template_id"] == "intents.get_invoice.reply"
+    assert r["intent"] == "get_invoice" and r["classified"] is True and r["confidence"] == 0.95
+    assert dlg.pending is None
+
+
 def test_new_request_cancels_question(dbook, book):
     dlg = new(dbook, book)
     turn(dlg, book, "Where is my order?")

@@ -96,7 +96,8 @@ speech (default 120; muted time counts as no speech). The live app also runs a s
 single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/replies.json`):
 
 - Asking to track or cancel an order, or for an invoice, without a number makes Kiko ask for the order number; the
-  next sentence that contains one (said digit by digit, e.g. "five eight two zero one") answers it.
+  next sentence that contains one (said digit by digit, e.g. "five eight two zero one") answers it. Repeating the
+  request without a number gives the general answer instead.
 - Tracking an order shows an order card. There is no order database, so the status and dates are **made up** from
   the order number, and the card says "Demo data".
 - Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.

@@ -5,8 +5,9 @@ Mode teks (--text-file), functest, dan evaluasi intent tetap memakai build_reply
 tidak berubah. Isi teks ada di bagian "dialogue" replies.json (divalidasi DialogueBook):
 
   ask_number    intent pesanan tanpa nomor -> Kiko menanyakan nomor pesanan. Giliran berikutnya yang memuat nomor
-                (digit, atau kata seperti "five eight two zero one") dijawab untuk intent itu. Tanpa nomor dan bukan
-                permintaan baru: ditanya ulang (max_retries kali), lalu balasan umum intent tersebut.
+                (digit, atau kata seperti "five eight two zero one") dijawab untuk intent itu. Permintaan yang sama
+                diulang tanpa nomor: langsung balasan umum intent itu. Tanpa nomor dan bukan permintaan baru: ditanya
+                ulang (max_retries kali), lalu balasan umum intent tersebut.
   order_status  track_order dengan nomor -> data pesanan DEMO (dibuat deterministik dari nomor, BUKAN data nyata;
                 UI memberi label "Demo data") + kartu pesanan.
   human_agent   contact_human_agent -> simulasi "menghubungkan ke agen". Tidak ada agen; teksnya menyebut demo.
@@ -226,12 +227,17 @@ class Dialogue:
             if num is not None and not new_request:
                 self.pending = None
                 return self._answer(r, p["intent"], num, "number_answer")
+            if confident and r.get("intent") == p["intent"]:
+                # permintaan yang sama diulang tanpa nomor (tidak punya nomornya, atau mengira Kiko salah dengar):
+                # beri jawaban umum intent itu, bukan "nomor tidak tertangkap"
+                self.pending = None
+                return self._give_up(r, p["intent"], "number_skipped")
             if not new_request and not r.get("smalltalk"):
                 if p["tries"] < self.book.max_retries:
                     p["tries"] += 1
                     return self._ask(r, p["intent"], retry=True)
                 self.pending = None
-                return self._give_up(r, p["intent"])
+                return self._give_up(r, p["intent"], "number_gave_up")
             self.pending = None  # permintaan baru atau basa-basi: pertanyaan nomor dibatalkan
         if not confident:
             return r
@@ -279,12 +285,13 @@ class Dialogue:
         r["dialogue"] = {"step": "ask_number_retry" if retry else "ask_number", "for_intent": intent, "base": base}
         return r
 
-    def _give_up(self, r: dict, intent: str) -> dict:
+    def _give_up(self, r: dict, intent: str, step: str) -> dict:
+        """Jawaban umum intent (tanpa nomor): number_gave_up = tanya ulang habis, number_skipped = permintaan diulang."""
         base = _base(r)
         self._from_context(r, intent)
         r.update(reply=self.replies.intents[intent]["reply"], template_id=f"intents.{intent}.reply",
                  number=None, number_echoed=False)
-        r["dialogue"] = {"step": "number_gave_up", "for_intent": intent, "base": base}
+        r["dialogue"] = {"step": step, "for_intent": intent, "base": base}
         return r
 
 
