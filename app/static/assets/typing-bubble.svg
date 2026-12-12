@@ -1,0 +1,8 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="68" height="36" viewBox="0 0 68 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Bubble">
+<path d="M0 16C0 7.16344 7.16344 0 16 0H52C60.8366 0 68 7.16344 68 16V20C68 28.8366 60.8366 36 52 36H4C1.79086 36 0 34.2091 0 32V16Z" fill="#1A141E"/>
+<circle id="Ellipse" cx="20" cy="18" r="4" fill="#FFC15E"/>
+<circle id="Ellipse_2" cx="34" cy="18" r="4" fill="#FFC15E"/>
+<circle id="Ellipse_3" cx="48" cy="18" r="4" fill="#FFC15E"/>
+</g>
+</svg>
