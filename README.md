@@ -83,9 +83,13 @@ needed by the app).
 
 Run from the repository root. The command starts the ASR server as a child process, starts the backend at
 http://127.0.0.1:8765 and opens the browser. The stage shows **Loading assistant…** until the models are ready, then
-**Ready when you are**; press **Start conversation** (or **Space**) and speak, use the mute button (or **M**) in browser
-mode, and press **End conversation** when done. Stop the server with **Ctrl+C** in the terminal (which also stops the
-ASR server).
+**Ready when you are**; press **Start conversation** (or **Space**) and speak, use the mute button (or **M**) to pause
+the microphone, and press **End conversation** when done. Stop the server with **Ctrl+C** in the terminal (which also
+stops the ASR server).
+
+Mute is handled by the server, so it works with the laptop microphone too: muted audio reaches the speech recognizer as
+silence. With `--source browser` the tab also stops sending real audio, and a session that stays muted longer than
+`--lock-idle-s` (default 180 s) is ended so it does not keep the one-user lock.
 
 **Laptop microphone**
 

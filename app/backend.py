@@ -110,8 +110,9 @@ def create_app(engine, on_quit, *, hosting: bool = False, log_dir: Path | None =
         cid = uuid.uuid4().hex[:12]
         filt = make_filter(cid)
         snap = engine.bus.subscribe(loop, q, filt)
-        if engine.source == "browser":  # snapshot: hanya giliran milik tab ini (tab baru = tidak ada)
+        if engine.source == "browser":  # snapshot: hanya giliran/mute milik tab ini (tab baru = tidak ada)
             snap["turns"] = {}
+            snap["mute"] = None
             if snap.get("status"):
                 snap["status"] = filt(snap["status"])
 
@@ -127,6 +128,9 @@ def create_app(engine, on_quit, *, hosting: bool = False, log_dir: Path | None =
             elif t == "stop":
                 r = await asyncio.to_thread(engine.stop, cid)
                 q.put_nowait({"type": "stop_result", **r})
+            elif t == "mute":
+                r = await asyncio.to_thread(engine.set_mute, cid, bool(msg.get("on")))
+                q.put_nowait({"type": "mute_result", **r})
 
         async def receiver():  # audio biner + perintah teks dari tab ini; deteksi tab ditutup
             try:

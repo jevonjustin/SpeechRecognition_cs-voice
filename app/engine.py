@@ -37,9 +37,9 @@ from .audio import SAMPLE_RATE, BrowserSource, MicSource, SourceError, WavSource
 
 STATES = ("loading", "ready", "listening", "finalizing", "stopped", "error")
 BUSY_MESSAGE = "The assistant is in use, please try again in a few minutes"
-# event yang berisi isi sesi (teks, level, balasan): pada sumber browser hanya dikirim ke tab pemilik sesi
+# event yang berisi isi sesi (teks, level, balasan, mute): pada sumber browser hanya dikirim ke tab pemilik sesi
 SESSION_EVENT_TYPES = frozenset({"turn", "partial", "final", "turn_endpoint", "intent_start", "reply", "level",
-                                 "session_start", "session_stop"})
+                                 "session_start", "session_stop", "mute"})
 
 
 class EventBus:
@@ -52,7 +52,7 @@ class EventBus:
         self._lock = threading.Lock()
         self._subs: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = []
         self.t_app0 = t_app0
-        self.snapshot: dict = {"config": None, "status": None, "turns": {}}
+        self.snapshot: dict = {"config": None, "status": None, "turns": {}, "mute": None}
 
     def subscribe(self, loop, q, filt=None) -> dict:
         """filt(evt) -> evt yang dikirim ke subscriber ini, atau None (tidak dikirim). Default: semua event."""
@@ -81,6 +81,8 @@ class EventBus:
                 self.snapshot["config"] = evt
             elif t == "status":
                 self.snapshot["status"] = evt
+            elif t == "mute":
+                self.snapshot["mute"] = evt
             elif t in ("turn", "partial", "final", "turn_endpoint", "intent_start", "reply"):
                 key = f"{evt.get('session')}:{evt.get('turn')}"
                 self.snapshot["turns"].setdefault(key, {}).update(evt)
@@ -145,6 +147,9 @@ class Engine:
         self._session_owner: dict[int, str] = {}
         self._browser_src: BrowserSource | None = None
         self._rtt: dict[int, list[float]] = {}
+        # mute (tombol UI): selama aktif, audio sesi diganti nol sebelum ke ASR/simpan; reset di setiap Start
+        self.muted = False
+        self._mute_t = 0.0
 
     # ------------------------------------------------------------------ status
     def config_event(self) -> dict:
@@ -281,6 +286,7 @@ class Engine:
             if client_id:
                 self._session_owner[self.session_index] = client_id
             self._stop_req.clear()
+            self.muted = False
             wav = None
             if self.input_wavs:
                 wav = self.input_wavs[self._wav_cursor % len(self.input_wavs)]
@@ -299,6 +305,23 @@ class Engine:
             self._stop_req.set()
             self._lock_t = time.perf_counter()
         return {"ok": True}
+
+    def set_mute(self, client_id: str | None, on: bool) -> dict:
+        """Mute/unmute sesi yang sedang merekam. Muted: audio tetap mengalir (VAD melihat hening, giliran yang
+        sedang berjalan berakhir normal) tetapi isinya nol, jadi ASR tidak mendengar apa pun."""
+        on = bool(on)
+        with self._lock:
+            if self.source == "browser" and self._session_owner.get(self.session_index) != client_id:
+                return {"ok": False, "muted": self.muted, "error": "This session belongs to another tab"}
+            if self.state != "listening":
+                return {"ok": False, "muted": self.muted, "error": f"No active session (status {self.state})"}
+            changed = self.muted != on
+            if changed:
+                self.muted, self._mute_t = on, time.perf_counter()
+            sidx = self.session_index
+        if changed:
+            self.bus.publish({"type": "mute", "session": sidx, "muted": on})
+        return {"ok": True, "muted": on}
 
     def shutdown(self, timeout: float = 8.0) -> None:
         self._stop_req.set()
@@ -364,12 +387,22 @@ class Engine:
                     self.bus.log({"type": "browser_idle_stop", "session": sidx, "idle_s": round(src.idle_s(), 1)})
                     idle_release = src.client_id
                     break
+                # muted terlalu lama = tidak aktif: frame (nol) tetap datang, jadi idle_s() tidak naik; tanpa ini
+                # satu tab muted memegang kunci satu pengguna sampai batas sesi server
+                if (isinstance(src, BrowserSource) and self.muted
+                        and time.perf_counter() - self._mute_t > self.lock_idle_s):
+                    self.bus.log({"type": "browser_idle_stop", "session": sidx, "reason": "muted",
+                                  "muted_s": round(time.perf_counter() - self._mute_t, 1)})
+                    idle_release = src.client_id
+                    break
                 chunk = src.read(0.2)
                 if chunk is None:
                     if src.finished and src.q.empty():
                         break
                     sess.poll()
                     continue
+                if self.muted:
+                    chunk = np.zeros_like(chunk)  # sebelum ASR, meter level, dan --save-audio
                 if a0_holder["a0"] is None:
                     a0_holder["a0"] = src.t_audio0
                 if self.save_audio:

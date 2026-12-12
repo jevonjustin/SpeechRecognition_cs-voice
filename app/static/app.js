@@ -9,6 +9,14 @@
     warning: "/static/assets/icon-warning.svg",
     success: "/static/assets/icon-success.svg",
   };
+  // Mic failure in browser mode -> [alert title, alert text]; "failed" shows the browser's own message
+  const MIC_ALERTS = {
+    blocked: ["Microphone blocked.", "Allow it, then press Start."],
+    missing: ["No microphone found.", "Connect a microphone, then press Start."],
+    busy: ["Microphone in use.", "Close other apps that use it, then press Start."],
+    insecure: ["Microphone needs a secure page.", "Open this page over https or on localhost."],
+    failed: ["Microphone unavailable.", ""],
+  };
 
   const logEl = $("log");
   const bars = Array.from($("ind-bars").querySelectorAll(".bar"));
@@ -27,7 +35,7 @@
   let showDetails = false;
   let muted = false;
   let starting = false;
-  let micBlocked = false;
+  let micError = null;              // { code: key of MIC_ALERTS, detail } after getUserMedia fails
   let reconnecting = false;
   let hadSession = false;
   let sessionStartMs = null;
@@ -170,7 +178,7 @@
     else if (backendState === "error") ui = "error";
     else if (backendState === "loading") ui = "loading";
     else if (starting) ui = "starting";
-    else if (micBlocked) ui = "mic_blocked";
+    else if (micError) ui = "mic_error";
     else if (isThinking) ui = "thinking";
     else if (backendState === "listening" && muted) ui = "muted";
     else if (backendState === "listening") ui = "listening";
@@ -190,7 +198,7 @@
     const muteBtn = $("btn-mute");
     const swapTitle = (t) => (prevUi ? setStatusTitle(titleEl, t) : (titleEl.textContent = t));
 
-    if (!micBlocked) $("mic-help").hidden = true;
+    if (!micError || micError.code !== "blocked") $("mic-help").hidden = true;
 
     // Default button mode
     const showEnd = isActive || (reconnecting && hadSession);
@@ -198,13 +206,11 @@
     primaryLabel.textContent = showEnd ? "End conversation" : (starting ? "Starting…" : "Start conversation");
     primaryBtn.disabled = starting || reconnecting || backendState === "loading" || backendState === "error" || backendState === "finalizing";
 
-    // Mute button only active during browser-mode listening
-    const canMute = backendState === "listening" && browserMode();
+    // Mute works in every source mode: the server replaces muted audio with silence
+    const canMute = backendState === "listening" && !reconnecting;
     muteBtn.disabled = !canMute;
     muteBtn.setAttribute("aria-pressed", String(muted && canMute));
-    muteBtn.title = !browserMode()
-      ? "Mute is available in browser mic mode"
-      : (muted ? "Unmute microphone (M)" : "Mute microphone (M)");
+    muteBtn.title = muted ? "Unmute microphone (M)" : "Mute microphone (M)";
 
     if (ui !== "listening") {
       setLevel(null);
@@ -267,15 +273,22 @@
         if (quitting) primaryBtn.disabled = true;
         showAlert(null);
         break;
-      case "mic_blocked":
+      case "mic_error": {
         setOrbAndAura("idle", "idle");
         swapTitle("Microphone needed");
         subEl.textContent = "Kiko needs your mic to hear you";
         indEl.dataset.kind = "none";
-        showAlert("error", "Microphone blocked.", "Allow it, then press Start.", "How to allow", () => {
-          $("mic-help").hidden = !$("mic-help").hidden;
-        });
+        const [title, msg] = MIC_ALERTS[micError.code] || MIC_ALERTS.failed;
+        const text = msg || micError.detail || "Please try again.";
+        if (micError.code === "blocked") {
+          showAlert("error", title, text, "How to allow", () => {
+            $("mic-help").hidden = !$("mic-help").hidden;
+          });
+        } else {
+          showAlert("error", title, text);
+        }
         break;
+      }
       case "reconnecting":
         setOrbAndAura("idle", "muted");
         swapTitle("Reconnecting…");
@@ -568,7 +581,7 @@
     if (st === "listening") {
       starting = false;
       hadSession = true;
-      micBlocked = false;
+      micError = null;
       if (prev !== "listening") {
         sessionStartMs = Date.now();
         appendGreetingIfNeeded();
@@ -598,6 +611,11 @@
       case "snapshot":
         setConfig(e.config);
         if (e.status) setBackendStatus(e.status.state, e.status.message);
+        // Laptop-mic mode: a reloaded or reconnected tab picks up a mute that is still on (browser mode: always null)
+        if (e.mute && e.mute.muted && e.status && e.status.state === "listening" && e.mute.session === e.status.session) {
+          muted = true;
+          applyMute();
+        }
         Object.values(e.turns || {})
           .sort((a, b) => (a.session - b.session) || (a.turn - b.turn))
           .forEach((t) => {
@@ -617,6 +635,20 @@
       case "final": onFinal(e); break;
       case "intent_start": onThinking(e); break;
       case "reply": onReply(e); break;
+      case "mute":
+        // Server confirms a mute change (in laptop-mic mode also one made in another tab)
+        if (backendState === "listening") {
+          muted = !!e.muted;
+          applyMute();
+        }
+        break;
+      case "mute_result":
+        if (!e.ok) {
+          muted = !!e.muted && backendState === "listening";
+          applyMute();
+          showAlert("warning", "Couldn't change mute.", e.error || "Please try again.");
+        }
+        break;
       case "quit":
         quitting = true;
         hadSession = true;
@@ -751,6 +783,16 @@
     Object.assign(cap, { stream: null, ctx: null, node: null, sink: null });
   }
 
+  function micErrorCode(err) {
+    const name = (err && err.name) || "";
+    // getUserMedia and AudioWorklet exist only on https or localhost (plain http from another device fails here)
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return "insecure";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") return "blocked";
+    if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError") return "missing";
+    if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") return "busy";
+    return "failed";
+  }
+
   async function startBrowser() {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       reconnecting = true;
@@ -758,7 +800,7 @@
       return;
     }
     starting = true;
-    micBlocked = false;
+    micError = null;
     muted = false;
     renderStage();
     try {
@@ -766,13 +808,8 @@
     } catch (err) {
       starting = false;
       stopCapture();
-      if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-        micBlocked = true;
-        renderStage();
-      } else {
-        renderStage();
-        showAlert("error", "Microphone unavailable.", (err && err.name) || String(err));
-      }
+      micError = { code: micErrorCode(err), detail: (err && (err.message || err.name)) || String(err) };
+      renderStage();
       return;
     }
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -853,12 +890,19 @@
     }
   }
 
-  function toggleMute() {
-    if (backendState !== "listening" || !browserMode()) return;
-    muted = !muted;
+  // Apply the current `muted` value to the page: browser mode stops real audio leaving the tab at once
+  function applyMute() {
     if (cap.stream) cap.stream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
     setLevel(null);
     renderStage();
+  }
+
+  function toggleMute() {
+    if (backendState !== "listening" || reconnecting) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return; // the server must hear about it
+    muted = !muted; // optimistic; the server's "mute" event confirms it, "mute_result" reverts it on failure
+    applyMute();
+    send({ type: "mute", on: muted });
   }
 
   $("btn-primary").onclick = toggleConversation;
