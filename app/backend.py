@@ -235,6 +235,9 @@ def serve(args) -> int:
     intent = make_intent_service(args)  # validasi replies.json SEBELUM server ASR dinyalakan
     if intent is None:
         return 2
+    ok, dialogue_book = make_dialogue_book(args, intent.book)
+    if not ok:
+        return 2
     if port_open(args.port):
         print(f"ERROR: port aplikasi {args.port} sudah dipakai", flush=True)
         return 2
@@ -250,7 +253,8 @@ def serve(args) -> int:
                     asr_url=f"ws://127.0.0.1:{args.asr_port}", endpoint_silence_s=args.endpoint_silence_s,
                     final_wait_s=args.final_wait_s, vad=args.vad, input_wavs=wavs, mic_device=args.device,
                     save_audio=args.save_audio, audio_dir=logs / "audio", run_tag=tag, versions=_versions(ROOT),
-                    intent=intent, source=args.source, hosting=args.hosting, lock_idle_s=args.lock_idle_s)
+                    intent=intent, source=args.source, hosting=args.hosting, lock_idle_s=args.lock_idle_s,
+                    dialogue_book=dialogue_book, idle_end_s=args.idle_end_s)
     bus.publish({"type": "app_start", "tag": tag, "args": vars(args), "session_log": str(session_log),
                  "public_url": getattr(args, "public_url", None)})  # --public-url: hanya dicatat (dokumentasi)
     bus.publish(engine.config_event())
@@ -339,6 +343,22 @@ def make_intent_service(args):
         return None
     return IntentService(book, threshold=args.confidence_threshold, echo_number=args.echo_number,
                          threads=args.intent_threads)
+
+
+def make_dialogue_book(args, book):
+    """(ok, DialogueBook | None). None = percakapan lanjutan mati (--no-dialogue, atau replies.json tanpa bagian
+    "dialogue"); ok False bila bagian itu ada tetapi tidak valid (aplikasi tidak dijalankan)."""
+    from .dialogue import DialogueBook
+    from .replies import ReplyConfigError
+
+    if not args.dialogue:
+        return True, None
+    try:
+        return True, DialogueBook.load(Path(args.replies), book)
+    except ReplyConfigError as e:
+        print(f"[app] ERROR: bagian dialogue di template balasan tidak valid, aplikasi tidak dijalankan.\n{e}",
+              flush=True)
+        return False, None
 
 
 def _tasklist_has(pid) -> bool | None:

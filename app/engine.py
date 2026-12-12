@@ -16,6 +16,10 @@ Tahap B (intent + balasan): setiap final -> event intent_start (UI "thinking..."
   total_response_s  = t_reply - (a0 + speech_end_s)      akhir ucapan (VAD klien) -> event reply dikirim ke UI
                       = final_s + intent_wait + inference + template; kirim WebSocket lokal + render browser
                       tidak termasuk (tidak bisa diukur dengan jam backend)
+
+Percakapan lanjutan demo (app/dialogue.py; --no-dialogue mematikan): satu Dialogue per sesi mengubah balasan sebelum
+event reply (tanya nomor pesanan, kartu pesanan demo, simulasi agen). reply.end_session (goodbye) mengakhiri sesi;
+sesi juga berakhir sendiri setelah idle_end_s tanpa ucapan. Alasan berakhir dikirim di status "stopped" (reason).
 """
 from __future__ import annotations
 
@@ -115,7 +119,8 @@ class Engine:
                  endpoint_silence_s: float = 0.8, final_wait_s: float = 3.0, vad: str = "silero",
                  input_wavs: list[Path] | None = None, mic_device=None, save_audio: bool = False,
                  audio_dir: Path | None = None, run_tag: str = "", versions: dict | None = None, intent=None,
-                 source: str = "mic", hosting: bool = False, lock_idle_s: float = 180.0):
+                 source: str = "mic", hosting: bool = False, lock_idle_s: float = 180.0, dialogue_book=None,
+                 idle_end_s: float = 0.0):
         self.server, self.bus = server, bus
         self.model, self.preset, self.asr_url = model, preset, asr_url
         self.endpoint_silence_s, self.final_wait_s, self.vad = endpoint_silence_s, final_wait_s, vad
@@ -150,12 +155,18 @@ class Engine:
         # mute (tombol UI): selama aktif, audio sesi diganti nol sebelum ke ASR/simpan; reset di setiap Start
         self.muted = False
         self._mute_t = 0.0
+        # percakapan lanjutan demo (app/dialogue.py; None = mati) dan akhir sesi otomatis
+        self.dialogue_book = dialogue_book
+        self.idle_end_s = idle_end_s  # sesi berakhir setelah N detik tanpa ucapan (0 = tidak pernah)
+        self._end_reason: str | None = None  # alasan sesi berakhir, dikirim di status "stopped" (reason)
 
     # ------------------------------------------------------------------ status
     def config_event(self) -> dict:
         return {"type": "config", "model": self.model, "preset": self.preset, "asr_url": self.asr_url,
                 "endpoint_silence_s": self.endpoint_silence_s, "final_wait_s": self.final_wait_s, "vad": self.vad,
                 "source": self.source, "hosting": self.hosting, "lock_idle_s": self.lock_idle_s,
+                "idle_end_s": self.idle_end_s,
+                "dialogue": self.dialogue_book.config() if self.dialogue_book is not None else None,
                 "input_wavs": [str(p) for p in self.input_wavs], "save_audio": self.save_audio,
                 "client_options": CLIENT_OPTIONS, "versions": self.versions, "server_cmd": self.server.cmd,
                 "server_log": str(self.server.log_path),
@@ -257,6 +268,7 @@ class Engine:
         with self._lock:
             src = self._browser_src
             if src is not None and src.client_id == client_id and not src.finished:
+                self._end_reason = self._end_reason or "tab_closed"
                 self._stop_req.set()
         if self.lock_owner == client_id:
             worker = self._worker
@@ -287,6 +299,7 @@ class Engine:
                 self._session_owner[self.session_index] = client_id
             self._stop_req.clear()
             self.muted = False
+            self._end_reason = None
             wav = None
             if self.input_wavs:
                 wav = self.input_wavs[self._wav_cursor % len(self.input_wavs)]
@@ -302,9 +315,21 @@ class Engine:
                 return {"ok": False, "error": "This session belongs to another tab"}
             if self.state != "listening":
                 return {"ok": False, "error": f"No active session (status {self.state})"}
+            self._end_reason = self._end_reason or "user"
             self._stop_req.set()
             self._lock_t = time.perf_counter()
         return {"ok": True}
+
+    def _end_session(self, sidx: int, reason: str) -> None:
+        """Akhiri sesi sidx dari dalam aplikasi (mis. setelah balasan goodbye); diabaikan bila sesi itu sudah
+        tidak merekam (sudah dihentikan, atau sesi baru sudah dimulai)."""
+        with self._lock:
+            if self.session_index != sidx or self.state != "listening" or self._stop_req.is_set():
+                return
+            self._end_reason = reason
+            self._stop_req.set()
+            self._lock_t = time.perf_counter()
+        self.bus.log({"type": "session_end_request", "session": sidx, "reason": reason})
 
     def set_mute(self, client_id: str | None, on: bool) -> dict:
         """Mute/unmute sesi yang sedang merekam. Muted: audio tetap mengalir (VAD melihat hening, giliran yang
@@ -343,6 +368,11 @@ class Engine:
         idle_release = None
         intent_jobs: list[cf.Future] = []
         a0_holder = {"a0": None}
+        dialog = None
+        if self.dialogue_book is not None and self.intent is not None:
+            from .dialogue import Dialogue
+
+            dialog = Dialogue(self.dialogue_book, self.intent.book)  # konteks percakapan hanya untuk sesi ini
 
         def a0():
             return a0_holder["a0"] if a0_holder["a0"] is not None else (src.t_audio0 if src is not None else None)
@@ -363,7 +393,7 @@ class Engine:
                  "final_trigger": info["final_trigger"], "latency": self._latency(info, a0())})
             if self.intent is not None:
                 pub({"type": "intent_start", "session": sidx, "turn": info["index"], "intent_pending": True})
-                intent_jobs.append(self._intent_pool.submit(self._intent_job, sidx, text, info, a0()))
+                intent_jobs.append(self._intent_pool.submit(self._intent_job, sidx, text, info, a0(), dialog))
 
         try:
             sess = TurnSession(self.asr_url, dict(CLIENT_OPTIONS), endpoint_silence_s=self.endpoint_silence_s,
@@ -380,11 +410,22 @@ class Engine:
             pub({"type": "session_start", "session": sidx, "connect_ready_s": _r(ready_s, 4),
                  "source": src.describe()})
             self.set_state("listening", "Speak now" if wav is None else f"Replay {wav.name}")
+            last_active = time.perf_counter()
             while True:
                 if self._stop_req.is_set():
                     break
+                # tanpa ucapan selama idle_end_s (hening, muted, atau mic yang ditinggal): sesi diakhiri. Giliran yang
+                # masih terbuka atau balasan yang belum selesai dihitung aktif.
+                now = time.perf_counter()
+                if sess.pending() or any(not f.done() for f in intent_jobs):
+                    last_active = now
+                elif self.idle_end_s > 0 and now - last_active > self.idle_end_s:
+                    self.bus.log({"type": "idle_end", "session": sidx, "idle_s": round(now - last_active, 1)})
+                    self._end_reason = "idle"
+                    break
                 if isinstance(src, BrowserSource) and src.idle_s() > self.lock_idle_s:
                     self.bus.log({"type": "browser_idle_stop", "session": sidx, "idle_s": round(src.idle_s(), 1)})
+                    self._end_reason = "no_audio"
                     idle_release = src.client_id
                     break
                 # muted terlalu lama = tidak aktif: frame (nol) tetap datang, jadi idle_s() tidak naik; tanpa ini
@@ -393,6 +434,7 @@ class Engine:
                         and time.perf_counter() - self._mute_t > self.lock_idle_s):
                     self.bus.log({"type": "browser_idle_stop", "session": sidx, "reason": "muted",
                                   "muted_s": round(time.perf_counter() - self._mute_t, 1)})
+                    self._end_reason = "muted"
                     idle_release = src.client_id
                     break
                 chunk = src.read(0.2)
@@ -445,7 +487,8 @@ class Engine:
             if self.save_audio and saved and self.audio_dir is not None:
                 self._write_audio(sidx, saved)
             if stopped_msg is not None and self.state != "error":
-                self.set_state("stopped", stopped_msg)
+                # reason: user | goodbye | idle | muted | no_audio | tab_closed | None (WAV habis)
+                self.set_state("stopped", stopped_msg, reason=self._end_reason)
             if idle_release is not None:
                 self.release_lock(idle_release, "idle_no_audio")
 
@@ -497,7 +540,7 @@ class Engine:
             rec["reply"] = self._replies[(sidx, info.get("index"))]
         return rec
 
-    def _intent_job(self, sidx: int, text: str, info: dict, a0) -> None:
+    def _intent_job(self, sidx: int, text: str, info: dict, a0, dialog=None) -> None:
         t_job = time.perf_counter()
         try:
             r = self.intent.respond(text)
@@ -505,6 +548,11 @@ class Engine:
             book = self.intent.book
             r = {"text_final": text, "reply": book.fallbacks["error"]["reply"], "template_id": "fallbacks.error",
                  "fallback": "error", "error": f"{type(e).__name__}: {e}"}
+        if dialog is not None:  # percakapan lanjutan demo; gagal -> balasan satu giliran tetap dikirim
+            try:
+                r = dialog.respond(text, r)
+            except Exception as e:  # noqa: BLE001
+                r["dialogue_error"] = f"{type(e).__name__}: {e}"
         t_reply = time.perf_counter()
         se, tf = info.get("speech_end_s"), info.get("t_final")
         r["final_status"] = info.get("status")
@@ -518,6 +566,8 @@ class Engine:
         self._replies[(sidx, info.get("index"))] = r
         self.bus.publish({"type": "reply", "session": sidx, "turn": info.get("index"), "intent_pending": False,
                           "reply": r})
+        if r.get("end_session"):  # "goodbye": sesi diakhiri setelah balasan perpisahan terkirim
+            self._end_session(sidx, "goodbye")
 
     def _level(self, sidx: int, chunk: np.ndarray) -> None:
         rms = float(np.sqrt(np.mean(np.square(chunk)))) if len(chunk) else 0.0

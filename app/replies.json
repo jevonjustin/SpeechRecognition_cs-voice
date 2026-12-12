@@ -118,5 +118,27 @@
                   "thats all thanks", "thats all thank you", "no thats all", "have a nice day", "have a good day"],
       "reply": "Thank you for contacting our store. Have a great day."
     }
+  },
+  "dialogue": {
+    "_about": "Percakapan lanjutan DEMO (app/dialogue.py), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. ask_number: intent ini tanpa nomor -> Kiko bertanya nomor pesanan, giliran berikutnya yang memuat nomor dijawab untuk intent itu (tanya ulang max_retries kali). order_status: track_order dengan nomor -> status pesanan DEMO (bukan data nyata, UI memberi label Demo data); {number} dan {date} wajib. human_agent: simulasi menghubungkan ke agen; tidak ada agen, jadi teksnya harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
+    "ask_number": {
+      "intents": ["track_order", "cancel_order", "get_invoice"],
+      "reply": "Sure. Could you tell me your order number? Please say it digit by digit, like five eight two zero one.",
+      "retry": "Sorry, I didn't catch an order number. Please say it digit by digit, like five eight two zero one.",
+      "max_retries": 1
+    },
+    "order_status": {
+      "intents": ["track_order"],
+      "replies": {
+        "ordered": "Order {number} has been placed and should arrive on {date}.",
+        "packed": "Order {number} is packed and should arrive on {date}.",
+        "shipped": "Order {number} has shipped and should arrive on {date}.",
+        "delivered": "Order {number} was delivered on {date}."
+      }
+    },
+    "human_agent": {
+      "intents": ["contact_human_agent"],
+      "reply": "Of course. In a real store I would connect you to a customer service agent now. This is a demo, so no one will join."
+    }
   }
 }

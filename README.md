@@ -91,6 +91,19 @@ Mute is handled by the server, so it works with the laptop microphone too: muted
 silence. With `--source browser` the tab also stops sending real audio, and a session that stays muted longer than
 `--lock-idle-s` (default 180 s) is ended so it does not keep the one-user lock.
 
+A session ends by itself when you say goodbye ("bye", "that's all, thank you") or after `--idle-end-s` seconds without
+speech (default 120; muted time counts as no speech). The live app also runs a small **demo dialogue** on top of the
+single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/replies.json`):
+
+- Asking to track or cancel an order, or for an invoice, without a number makes Kiko ask for the order number; the
+  next sentence that contains one (said digit by digit, e.g. "five eight two zero one") answers it.
+- Tracking an order shows an order card. There is no order database, so the status and dates are **made up** from
+  the order number, and the card says "Demo data".
+- Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.
+
+`--no-dialogue` turns the demo dialogue off. Text mode (`--text-file`) and the evaluation scripts never use it, so
+their results are unchanged.
+
 **Laptop microphone**
 
 ```powershell
@@ -108,8 +121,8 @@ eval_cs\.venv-eval\Scripts\python.exe -m app.run --model finetuned --source brow
 
 Useful options (`--help` lists all): `--device` (microphone index or name), `--input-wav F [F ...]` (replay 16 kHz
 mono WAV files instead of the microphone, one file per Start), `--port` / `--asr-port` (default 8765 / 9090),
-`--confidence-threshold` (default 0.8), `--save-audio` (saves session audio to `logs/audio/`; only with the speaker's
-consent).
+`--confidence-threshold` (default 0.8), `--idle-end-s` (default 120, 0 = never), `--no-dialogue`, `--save-audio` (saves
+session audio to `logs/audio/`; only with the speaker's consent).
 
 Session logs (`logs/sessions/*.jsonl`, `logs/server/*.log`) contain transcripts and replies; treat them as personal
 data. Summarize a session with `eval_cs\.venv-eval\Scripts\python.exe -m app.logsummary logs\sessions\<file>.jsonl`.

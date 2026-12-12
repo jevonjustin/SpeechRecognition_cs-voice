@@ -41,6 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "sesi (app_start.public_url); tidak mengubah perilaku apa pun")
     ap.add_argument("--lock-idle-s", type=float, default=180.0,
                     help="sumber browser: kunci satu pengguna lepas setelah N detik tanpa audio (default 180)")
+    ap.add_argument("--idle-end-s", type=float, default=120.0,
+                    help="sesi berakhir sendiri setelah N detik tanpa ucapan (hening, muted, atau ditinggal; "
+                         "default 120, 0 = tidak pernah)")
     ap.add_argument("--port", type=int, default=8765, help="port UI/backend (default 8765)")
     ap.add_argument("--asr-port", type=int, default=9090, help="port server ASR (default 9090)")
     ap.add_argument("--cpu-threads", type=int, default=None, help="diteruskan ke asr_server (default: tidak diatur)")
@@ -57,6 +60,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "(default ON; --no-echo-number untuk mematikan)")
     g.add_argument("--replies", default=str(Path(__file__).resolve().parent / "replies.json"),
                    help="file template balasan (default app/replies.json)")
+    g.add_argument("--dialogue", action=argparse.BooleanOptionalAction, default=True,
+                   help="percakapan lanjutan demo di aplikasi live (default ON): tanya nomor pesanan, kartu pesanan "
+                        "demo, simulasi agen, goodbye mengakhiri sesi. --no-dialogue = balasan satu giliran saja "
+                        "(seperti mode teks dan evaluasi)")
     g.add_argument("--intent-threads", type=int, default=4, help="torch.set_num_threads untuk RoBERTa (default 4)")
     g.add_argument("--text-file", default=None,
                    help="mode uji teks: satu kalimat per baris -> intent + balasan, tanpa mic/ASR/browser")

@@ -46,6 +46,13 @@
   let quietTimer = null;
   let heardVoice = false;
   let greetingShown = false;
+  // Demo dialogue (server: app/dialogue.py)
+  let curSession = null;            // session index from the latest status event
+  let endReason = null;             // why the last session ended: user | goodbye | idle | muted | no_audio | ...
+  let agentWait = null;             // { key, card } while the simulated "Connecting to an agent" is showing
+  let askNumberKey = null;          // turn whose reply asked for the order number (stage hint until answered)
+  let lastFinalOrd = -1;            // order of the newest final turn: older replies must not change the stage
+  const turnOrd = (session, turn) => Number(session) * 100000 + Number(turn);
 
   // Browser audio capture state: getUserMedia -> AudioWorklet (16 kHz) -> Int16 100 ms frames over /ws
   const cap = { stream: null, ctx: null, node: null, sink: null, streaming: false, info: null };
@@ -181,6 +188,7 @@
     else if (micError) ui = "mic_error";
     else if (isThinking) ui = "thinking";
     else if (backendState === "listening" && muted) ui = "muted";
+    else if (backendState === "listening" && agentWait) ui = "agent";
     else if (backendState === "listening") ui = "listening";
     else if (backendState === "busy") ui = "busy";
     else if (backendState === "stopped" && (hadSession || turns.size > 0)) ui = "ended";
@@ -245,8 +253,17 @@
       case "listening":
         setOrbAndAura("listening", "listening");
         swapTitle("Listening");
-        subEl.textContent = transcribingTurns.size > 0 ? "Transcribing…" : "Go ahead, I'm all ears";
+        subEl.textContent = transcribingTurns.size > 0 ? "Transcribing…"
+          : (askNumberKey ? "Say your order number digit by digit" : "Go ahead, I'm all ears");
         indEl.dataset.kind = "listening";
+        if (!recoveryTimer) showAlert(null);
+        break;
+      case "agent":
+        // Simulated handoff: there is no agent behind this, so the text says so
+        setOrbAndAura("agent", "agent");
+        swapTitle("Connecting to an agent");
+        subEl.textContent = "Demo only: no agent will join";
+        indEl.dataset.kind = "loading";
         if (!recoveryTimer) showAlert(null);
         break;
       case "muted":
@@ -268,7 +285,9 @@
         swapTitle("Conversation ended");
         subEl.textContent = quitting
           ? "The app was shut down. You can close this window."
-          : "Thanks for talking with Kiko. Press Start to begin again.";
+          : (endReason === "idle"
+            ? `Ended after ${idleText()} without speech. Press Start to begin again.`
+            : "Thanks for talking with Kiko. Press Start to begin again.");
         indEl.dataset.kind = "none";
         if (quitting) primaryBtn.disabled = true;
         showAlert(null);
@@ -428,6 +447,83 @@
     return botEl;
   }
 
+  // ---------------- Demo dialogue cards (order status, simulated agent) ----------------
+  function idleText() {
+    const s = Number((cfg && cfg.idle_end_s) || 0);
+    if (s >= 60) {
+      const m = Math.round(s / 60);
+      return `${m} minute${m === 1 ? "" : "s"}`;
+    }
+    return `${Math.round(s)} seconds`;
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  // Order card for a track_order reply. The server makes the order up from its number (no order database),
+  // so the card always says "Demo data" and the tracking-link button sends nothing.
+  function renderOrderCard(o) {
+    const card = el("div", "order-card");
+    const head = el("div", "oc-head");
+    const who = el("div");
+    who.append(el("div", "oc-title", `Order #${o.number}`),
+      el("div", "oc-sub", `${o.item} · ${o.quantity} item${o.quantity === 1 ? "" : "s"} · Demo data`));
+    const status = el("span", "oc-status", o.status.charAt(0).toUpperCase() + o.status.slice(1));
+    status.dataset.status = o.status;
+    head.append(who, status);
+
+    const bar = el("div", "oc-bar");
+    const fill = el("span");
+    fill.style.width = `${Math.round((o.step / Math.max(1, o.steps.length - 1)) * 100)}%`;
+    bar.appendChild(fill);
+
+    const steps = el("ol", "oc-steps");
+    o.steps.forEach((s, i) => {
+      const li = el("li", i <= o.step ? "is-done" : "");
+      li.append(el("span", "oc-dot"), el("span", "oc-step", s.charAt(0).toUpperCase() + s.slice(1)));
+      steps.appendChild(li);
+    });
+
+    const eta = el("div", "oc-eta", `${o.status === "delivered" ? "Delivered" : "Arrives"} ${o.date_text}`);
+    const btn = el("button", "oc-btn", "Send tracking link");
+    btn.type = "button";
+    btn.onclick = () => {
+      btn.textContent = "Demo only: no link was sent";
+      btn.disabled = true;
+    };
+    card.append(head, bar, steps, eta, btn);
+    return card;
+  }
+
+  function renderAgentCard() {
+    const card = el("div", "agent-card");
+    const text = el("div", "ag-text");
+    text.append(el("div", "ag-title", "Connecting you to an agent"), el("div", "ag-sub", "Demo only: no agent will join"));
+    const cancel = el("button", "ag-cancel", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => endAgentWait("cancelled");
+    card.append(el("span", "ag-avatar", "CS"), text, cancel);
+    return card;
+  }
+
+  function closeAgentCard(card, how) {
+    card.classList.add("is-ended");
+    card.querySelector(".ag-title").textContent = how === "cancelled" ? "Agent request cancelled" : "Back with Kiko";
+    card.querySelector(".ag-sub").textContent = "Demo only: no agent joined";
+    card.querySelector(".ag-cancel").hidden = true;
+  }
+
+  function endAgentWait(how) {
+    if (!agentWait) return;
+    closeAgentCard(agentWait.card, how);
+    agentWait = null;
+    renderStage();
+  }
+
   function onPartial(e) {
     const t = ensureTurn(e.session, e.turn);
     if (t.final) return;
@@ -457,6 +553,10 @@
     const L = e.latency || {};
     if (L.first_partial_s !== undefined) dd(t, "fp").textContent = fmtSec(L.first_partial_s);
     if (L.final_s !== undefined) dd(t, "fin").textContent = fmtSec(L.final_s);
+    // The user said something new: the order-number hint and the simulated agent wait are over
+    lastFinalOrd = Math.max(lastFinalOrd, turnOrd(e.session, e.turn));
+    if (e.text && askNumberKey && askNumberKey !== t.key) askNumberKey = null;
+    if (e.text && agentWait && agentWait.key !== t.key) endAgentWait("back");
     scrollLogBottom();
     renderStage();
   }
@@ -531,6 +631,26 @@
     else botEl.appendChild(bubble);
     t.botBubble = bubble;
 
+    // Demo dialogue extras (a snapshot after reconnecting replays replies, so replace instead of adding twice)
+    (t.extras || []).forEach((x) => x.remove());
+    t.extras = [];
+    const newest = turnOrd(e.session, e.turn) >= lastFinalOrd;
+    const live = backendState === "listening" && Number(e.session) === Number(curSession);
+    if (r.order) {
+      t.extras.push(renderOrderCard(r.order));
+    }
+    if (r.handoff) {
+      const card = renderAgentCard();
+      t.extras.push(card);
+      if (newest && live) agentWait = { key: t.key, card };
+      else closeAgentCard(card, "back");
+    }
+    t.extras.forEach((x) => botEl.appendChild(x));
+    if (newest) {
+      const step = r.dialogue && r.dialogue.step;
+      askNumberKey = live && (step === "ask_number" || step === "ask_number_retry") ? t.key : null;
+    }
+
     scrollLogBottom();
     renderStage();
   }
@@ -540,6 +660,8 @@
     pendingIntents.clear();
     transcribingTurns.clear();
     greetingShown = false;
+    agentWait = null;
+    askNumberKey = null;
     if (backendState === "stopped" && !quitting) hadSession = false;
     Array.from(logEl.children).forEach((child) => {
       if (child.id !== "log-empty") child.remove();
@@ -574,28 +696,35 @@
     renderStage();
   }
 
-  function setBackendStatus(st, msg) {
+  function setBackendStatus(st, msg, info) {
     const prev = backendState;
     backendState = st;
     backendMsg = msg || "";
+    if (info && info.session !== undefined && info.session !== null) curSession = info.session;
     if (st === "listening") {
       starting = false;
       hadSession = true;
       micError = null;
       if (prev !== "listening") {
+        endReason = null;
         sessionStartMs = Date.now();
         appendGreetingIfNeeded();
         armQuietWatch();
       }
     } else {
       if (st !== "ready") starting = false;
+      // a later status (e.g. the lock being released) repeats "stopped" without the reason: keep the first one
+      if (st === "stopped" && prev !== "stopped") endReason = (info && info.reason) || null;
       resetQuietWatch();
       if (prev === "listening" || st === "error") {
         stopCapture();
         muted = false;
       }
+      endAgentWait("back");
+      askNumberKey = null;
       if (st === "stopped" && (prev === "listening" || prev === "finalizing") && sessionStartMs) {
-        appendLogNote(`Conversation ended · ${formatDuration(Date.now() - sessionStartMs)}`);
+        const why = endReason === "idle" ? " · no speech" : "";
+        appendLogNote(`Conversation ended · ${formatDuration(Date.now() - sessionStartMs)}${why}`);
         sessionStartMs = null;
       }
       if (st !== "finalizing") {
@@ -610,7 +739,7 @@
     switch (e.type) {
       case "snapshot":
         setConfig(e.config);
-        if (e.status) setBackendStatus(e.status.state, e.status.message);
+        if (e.status) setBackendStatus(e.status.state, e.status.message, e.status);
         // Laptop-mic mode: a reloaded or reconnected tab picks up a mute that is still on (browser mode: always null)
         if (e.mute && e.mute.muted && e.status && e.status.state === "listening" && e.mute.session === e.status.session) {
           muted = true;
@@ -627,7 +756,7 @@
           });
         break;
       case "config": setConfig(e); break;
-      case "status": setBackendStatus(e.state, e.message); break;
+      case "status": setBackendStatus(e.state, e.message, e); break;
       case "level": if (backendState === "listening" && !browserMode()) setLevel(e.rms_dbfs); break;
       case "turn": ensureTurn(e.session, e.turn); break;
       case "partial": onPartial(e); break;
