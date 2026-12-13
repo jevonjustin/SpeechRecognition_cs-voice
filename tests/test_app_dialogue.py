@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 
 from app.dialogue import (
+    DEMO_ADDRESSES,
     ORDER_STEPS,
     Dialogue,
     DialogueBook,
@@ -16,6 +17,7 @@ from app.dialogue import (
     find_number,
     only_number,
     spell_digits,
+    spoken_address,
     spoken_number,
     yes_no,
 )
@@ -159,6 +161,19 @@ def test_readback_no_asks_number_again(dbook, book):
     assert r["input"] == {"kind": "order_number"}  # salah dengar: nomor boleh diketik
     r = turn(dlg, book, "five eight two one five one")
     assert r["dialogue"]["step"] == "readback" and "five eight two one five one" in r["reply"]
+
+
+def test_readback_no_wins_over_same_number(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "two two two two two two two two")
+    r = turn(dlg, book, "no two two two two two two two two")  # ASR salah lagi: tetap "no", bukan membenarkan
+    assert r["dialogue"]["step"] == "readback_wrong" and dlg.pending["step"] == "number"
+
+
+def test_number_steps_offer_typing_box(dbook, book):
+    dlg = new(dbook, book)
+    assert turn(dlg, book, "Where is my order?")["input"] == {"kind": "order_number"}
+    assert turn(dlg, book, "five eight two zero one")["input"] == {"kind": "order_number"}
 
 
 def test_readback_correction_with_new_number(dbook, book):
@@ -397,8 +412,11 @@ def test_spoken_phone_digits_are_not_used(dbook, book):
 def test_new_address_is_typed_and_confirmed(dbook, book):
     dlg, r, num = _to_confirm(dbook, book, "change_shipping_address", "ordered")
     assert r["dialogue"]["step"] == "confirm_action" and ADDRESS in r["reply"]
+    old = r["order"]["address"]
+    assert r["order"]["new_address"] == ADDRESS and old in DEMO_ADDRESSES  # kartu: alamat lama + usulan baru
     r = turn(dlg, book, "yes")
     assert r["dialogue"]["step"] == "action_done" and ADDRESS in r["reply"] and num in r["reply"]
+    assert r["order"]["address"] == ADDRESS and r["order"]["previous_address"] == old
 
 
 def test_short_or_spoken_address_is_asked_again(dbook, book):
@@ -407,6 +425,52 @@ def test_short_or_spoken_address_is_asked_again(dbook, book):
     assert dlg.respond_typed(PHONE)["dialogue"]["step"] == "ask_address"
     assert turn(dlg, book, "Jalan Sudirman twelve")["dialogue"]["step"] == "address_use_keypad"
     assert dlg.respond_typed("Jl. 1")["dialogue"]["step"] == "address_retry"
+
+
+@pytest.mark.parametrize("text,want", [
+    ("can you change the address to be new square", "be new square"),
+    ("I want to change my address to Binus Square please", "Binus Square"),
+    ("change the address to Jalan Sudirman 12 for order 58201.", "Jalan Sudirman 12"),
+    ("I need to change the address", None),
+    ("send it to me", None),
+])
+def test_spoken_address(text, want):
+    assert spoken_address(text) == want
+
+
+def _to_heard_confirm(dbook, book, status: str = "ordered"):
+    dlg = new(dbook, book)
+    num = _num_with_status(status)
+    steps(dlg, book, f"change the address of order {num} to be new square", "yes")
+    return dlg, dlg.respond_typed(PHONE)
+
+
+def test_heard_address_confirmed_after_verify(dbook, book):
+    dlg, r = _to_heard_confirm(dbook, book)
+    assert r["dialogue"]["step"] == "confirm_heard_address" and "be new square" in r["reply"]
+    assert r["input"] == {"kind": "address", "value": "be new square"}  # kotak terisi, bisa dikoreksi
+    assert r["order"]["new_address"] == "be new square"
+    r = turn(dlg, book, "yes")
+    assert r["dialogue"]["step"] == "action_done" and r["order"]["address"] == "be new square"
+
+
+def test_heard_address_no_asks_to_type(dbook, book):
+    dlg, _ = _to_heard_confirm(dbook, book)
+    r = turn(dlg, book, "no not be new square")
+    assert r["dialogue"]["step"] == "address_heard_wrong" and r["input"] == {"kind": "address"}
+    assert dlg.respond_typed(ADDRESS)["dialogue"]["step"] == "confirm_action"
+    assert turn(dlg, book, "yes")["order"]["address"] == ADDRESS
+
+
+def test_heard_address_corrected_by_typing(dbook, book):
+    dlg, _ = _to_heard_confirm(dbook, book)
+    r = dlg.respond_typed("Binus Square, Jakarta")
+    assert r["dialogue"]["step"] == "confirm_action" and r["order"]["new_address"] == "Binus Square, Jakarta"
+
+
+def test_heard_address_not_asked_when_order_shipped(dbook, book):
+    dlg, r = _to_heard_confirm(dbook, book, "shipped")
+    assert r["dialogue"]["step"] == "action_not_allowed" and dlg.heard_address is None
 
 
 def test_typed_order_number_skips_readback(dbook, book):

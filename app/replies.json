@@ -137,14 +137,14 @@
     "_about": "Percakapan lanjutan DEMO (app/dialogue.py), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. Intent pesanan: ask_number (tanya nomor) -> readback (baca ulang per digit, {digits}) -> verify (empat digit terakhir HP, diketik di kotak input; DEMO: demo_phone_last4) -> order_status (status pesanan DEMO, {number} dan {date} wajib) atau order_actions (cek status: allowed, selain itu not_allowed; lalu konfirmasi yes/no) atau reply_with_number. human_agent dan fallback.handoff: simulasi agen, teks harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
     "ask_number": {
       "intents": ["track_order", "get_invoice", "cancel_order", "change_order", "change_shipping_address", "get_refund"],
-      "reply": "Sure. Could you tell me your order number? Please say it digit by digit, like five eight two zero one.",
-      "retry": "Sorry, I didn't catch an order number. Please say it digit by digit, like five eight two zero one.",
+      "reply": "Sure. Could you tell me your order number? Say it digit by digit, like five eight two zero one, or type it in the box below.",
+      "retry": "Sorry, I didn't catch an order number. Please say it digit by digit, like five eight two zero one, or type it below.",
       "max_retries": 1
     },
     "readback": {
-      "ask": "I heard {digits}. Is that right?",
+      "ask": "I heard {digits}. Is that right? If not, you can also type it below.",
       "retry": "Sorry, I just need a yes or no. Is your order number {digits}?",
-      "wrong": "Sorry about that. Please say your order number again, digit by digit."
+      "wrong": "Sorry about that. Please type your order number in the box below, or say it again digit by digit."
     },
     "verify": {
       "ask": "Thanks. For your security, please type the last four digits of the phone number on this order in the box on screen.",
@@ -193,6 +193,8 @@
         "allowed": ["ordered", "packed"],
         "ask_address": "Your order hasn't shipped yet, so I can still change where it goes. Please type the new delivery address in the box on screen.",
         "confirm": "Just to confirm: order {number}, your {item}, will go to {address}. Is that right? Please say yes or no.",
+        "confirm_heard": "Your order hasn't shipped yet. Should I send order {number}, your {item}, to {address} instead? Say yes, or type the correct address in the box if I got it wrong.",
+        "heard_wrong": "Sorry, I must have misheard the address. Please type the new delivery address in the box on screen.",
         "confirm_retry": "Sorry, I just need a yes or no. Should I change the address for order {number}?",
         "done": "Done. Order {number} will now go to {address}. This is a demo, so nothing was really changed.",
         "kept": "Okay, the address for order {number} stays the same. Is there anything else I can help with?",

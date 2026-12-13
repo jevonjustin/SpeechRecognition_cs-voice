@@ -49,10 +49,10 @@
   // Demo dialogue (server: app/dialogue.py)
   // Stage hint per dialogue step while Kiko waits for an answer
   const STEP_HINTS = {
-    ask_number: "Say your order number digit by digit",
+    ask_number: "Say your order number, or type it below",
     ask_number_retry: "Say your order number, or type it below",
-    readback_wrong: "Say your order number, or type it below",
-    readback: "Say yes or no",
+    readback_wrong: "Type your order number below, or say it again",
+    readback: "Say yes or no, or type the number below",
     readback_retry: "Say yes or no, or type the number below",
     verify: "Type the last four digits of your phone number",
     verify_retry: "Type the last four digits of your phone number",
@@ -61,6 +61,8 @@
     address_retry: "Type the new delivery address",
     address_use_keypad: "Type the new delivery address",
     confirm_action: "Say yes or no",
+    confirm_heard_address: "Say yes, or type the correct address below",
+    address_heard_wrong: "Type the new delivery address",
     confirm_action_retry: "Say yes or no",
   };
   let curSession = null;            // session index from the latest status event
@@ -492,6 +494,7 @@
     const status = el("span", "oc-status", o.status.charAt(0).toUpperCase() + o.status.slice(1));
     status.dataset.status = o.status;
     head.append(who, status);
+    const addr = renderOrderAddress(o);
 
     const bar = el("div", "oc-bar");
     const fill = el("span");
@@ -508,7 +511,7 @@
     if (o.status === "cancelled") {
       // order_actions.cancel_order card_status: no ETA and no tracking link for a cancelled demo order
       card.classList.add("is-cancelled");
-      card.append(head, bar, steps, el("div", "oc-eta", "Cancelled · Demo only, nothing was really cancelled"));
+      card.append(head, addr, bar, steps, el("div", "oc-eta", "Cancelled · Demo only, nothing was really cancelled"));
       return card;
     }
     const eta = el("div", "oc-eta", `${o.status === "delivered" ? "Delivered" : "Arrives"} ${o.date_text}`);
@@ -518,8 +521,24 @@
       btn.textContent = "Demo only: no link was sent";
       btn.disabled = true;
     };
-    card.append(head, bar, steps, eta, btn);
+    card.append(head, addr, bar, steps, eta, btn);
     return card;
+  }
+
+  // "Ship to" row. change_shipping_address: before the yes the new address shows as proposed,
+  // after it the new address is the delivery address and the old one is struck through.
+  function renderOrderAddress(o) {
+    const row = el("div", "oc-addr");
+    row.append(el("span", "oc-addr-label", "Ship to"), el("span", "oc-addr-main", o.address));
+    if (o.previous_address) {
+      row.classList.add("is-changed");
+      const old = el("span", "oc-addr-note");
+      old.append("Changed from ", el("s", "", o.previous_address));
+      row.append(old);
+    } else if (o.new_address) {
+      row.append(el("span", "oc-addr-note is-new", `New: ${o.new_address} (waiting for your yes)`));
+    }
+    return row;
   }
 
   function renderAgentCard() {
@@ -676,7 +695,7 @@
       else closeAgentCard(card, "back");
     }
     if (active) closeInputCards();  // only the newest reply's typing box stays open
-    if (r.input) extras.push(renderInputCard(r.input.kind, active));
+    if (r.input) extras.push(renderInputCard(r.input.kind, active, r.input.value));
     extras.forEach((x) => botEl.appendChild(x));
     if (active) {
       const step = r.dialogue && r.dialogue.step;
@@ -701,7 +720,7 @@
     });
   }
 
-  function renderInputCard(kind, active) {
+  function renderInputCard(kind, active, value) {
     const k = INPUT_KINDS[kind] || INPUT_KINDS.order_number;
     const card = el("form", "input-card");
     const label = el("label", "ic-label", k.label);
@@ -710,6 +729,7 @@
     input.inputMode = k.mode;
     input.maxLength = k.max;
     input.autocomplete = "off";
+    if (value) input.value = value; // address Kiko heard: the user can fix a mishearing before sending
     label.appendChild(input);
     const btn = el("button", "oc-btn", "Send");
     btn.type = "submit";

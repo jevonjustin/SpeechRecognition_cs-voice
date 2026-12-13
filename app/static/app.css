@@ -763,6 +763,12 @@ body.is-resizing .resizer::after {
 .oc-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
 .oc-steps li.is-done .oc-dot { background: var(--accent); }
 .oc-eta { font-size: 14px; color: var(--ink); }
+.oc-addr { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.oc-addr-label { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.oc-addr-main { color: var(--ink); }
+.oc-addr.is-changed .oc-addr-main { color: var(--accent); font-weight: 600; }
+.oc-addr-note { color: var(--muted); }
+.oc-addr-note.is-new { color: var(--accent); }
 .oc-btn {
   padding: 9px 12px;
   border-radius: 10px;

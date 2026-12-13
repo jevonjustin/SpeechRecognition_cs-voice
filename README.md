@@ -105,7 +105,7 @@ single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/
 - Tracking an order shows an order card. There is no order database, so the status and dates are **made up** from
   the order number, and the card says "Demo data".
 - Actions that change an order first check its status (a shipped order can't be cancelled, a refund needs a
-  delivered order), then Kiko summarizes and asks yes or no (a new delivery address is typed, not spoken). Only a clear "yes" runs it; "no" or a still unclear
+  delivered order), then Kiko summarizes and asks yes or no (a new delivery address is typed; an address said in the request, such as "change the address to ...", is only offered after verification, with the typing box filled in so a mishearing can be fixed). Only a clear "yes" runs it; "no" or a still unclear
   answer changes nothing. Nothing is really changed (demo). Rules and texts: `dialogue.order_actions` in replies.json.
 - Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.
 - Not understood twice in a row: Kiko lists the topics it can help with; three times: it offers an agent.
