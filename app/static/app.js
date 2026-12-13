@@ -62,6 +62,11 @@
     address_use_keypad: "Type the new delivery address",
     confirm_action: "Say yes or no",
     confirm_heard_address: "Say yes, or type the correct address below",
+    offer_action: "Say yes or no",
+    agent_offer: "Say yes or no",
+    fallback_offer_agent: "Say yes or no",
+    ask_email: "Type your email address below",
+    email_retry: "Type your email address below",
     address_heard_wrong: "Type the new delivery address",
     confirm_action_retry: "Say yes or no",
   };
@@ -483,6 +488,21 @@
     return n;
   }
 
+  // Reply text: lines starting with "- " (replies.json step lists) become a numbered list, other lines paragraphs
+  function fillReply(node, text) {
+    node.replaceChildren();
+    let list = null;
+    for (const line of String(text || "").split("\n")) {
+      if (line.startsWith("- ")) {
+        if (!list) list = node.appendChild(el("ol", "reply-steps"));
+        list.appendChild(el("li", "", line.slice(2)));
+      } else if (line.trim()) {
+        list = null;
+        node.appendChild(el("p", "reply-line", line));
+      }
+    }
+  }
+
   // Order card for a track_order reply. The server makes the order up from its number (no order database),
   // so the card always says "Demo data" and the tracking-link button sends nothing.
   function renderOrderCard(o) {
@@ -668,7 +688,7 @@
     const botEl = ensureBotSlot(t);
     const bubble = document.createElement("div");
     bubble.className = r.fallback ? "bubble is-fallback" : "bubble";
-    bubble.textContent = r.reply || "";
+    fillReply(bubble, r.reply);
     if (t.botBubble) t.botBubble.replaceWith(bubble);
     else botEl.appendChild(bubble);
     t.botBubble = bubble;
@@ -711,6 +731,7 @@
     phone: { label: "Last 4 digits of your phone number", type: "password", mode: "numeric", max: 4 },
     address: { label: "New delivery address", type: "text", mode: "text", max: 200 },
     order_number: { label: "Order number", type: "text", mode: "numeric", max: 12 },
+    email: { label: "Email address for the invoice", type: "email", mode: "email", max: 120 },
   };
 
   function closeInputCards() {
@@ -759,7 +780,9 @@
     const userEl = el("div", "msg msg-user");
     userEl.append(el("span", "msg-who", "You · typed"), el("div", "bubble", r.text_final || ""));
     const botEl = el("div", "msg msg-bot");
-    botEl.append(el("span", "msg-who", "Kiko"), el("div", "bubble", r.reply || ""));
+    const botBubble = el("div", "bubble");
+    fillReply(botBubble, r.reply);
+    botEl.append(el("span", "msg-who", "Kiko"), botBubble);
     logEl.append(userEl, botEl);
     const live = backendState === "listening" && Number(e.session) === Number(curSession);
     typedCount += 1;

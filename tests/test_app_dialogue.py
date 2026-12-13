@@ -49,6 +49,8 @@ def clf(table: dict[str, tuple[str, float]]):
 TABLE = {
     "where is my order": ("track_order", 0.97),
     "where is my order one zero zero": ("track_order", 0.97),
+    "i want to check another order": ("track_order", 0.95),
+    "my payment failed": ("payment_issue", 0.97),
     "i need a copy of my invoice": ("get_invoice", 0.95),
     "i want to talk to a human agent": ("contact_human_agent", 0.99),
     "i want to track order 58201": ("track_order", 0.98),
@@ -230,12 +232,16 @@ def test_only_number(text, want):
     assert only_number(text) is want
 
 
-def test_invoice_after_verification_uses_reply_with_number(dbook, book):
+def test_invoice_is_sent_to_typed_email(dbook, book):
     dlg = new(dbook, book)
     steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes")
     r = dlg.respond_typed(PHONE)
-    assert r["template_id"] == "intents.get_invoice.reply_with_number" and "48213" in r["reply"]
-    assert "order" not in r
+    assert r["dialogue"]["step"] == "ask_email" and r["input"] == {"kind": "email"} and "48213" in r["reply"]
+    assert dlg.respond_typed("not an email")["dialogue"]["step"] == "email_retry"
+    r = dlg.respond_typed("rani@example.com")
+    assert r["dialogue"]["step"] == "invoice_sent" and "r•••@example.com" in r["reply"] and "rani" not in r["reply"]
+    turn(dlg, book, "I need a copy of my invoice")  # pesanan yang sama: email terakhir sudah terisi
+    assert dlg.pending["step"] == "email"
 
 
 def test_retry_then_give_up(dbook, book):
@@ -248,12 +254,11 @@ def test_retry_then_give_up(dbook, book):
     assert dlg.pending is None
 
 
-def test_repeated_request_without_number_gets_general_answer(dbook, book):
+def test_repeated_request_without_number_asks_number_again(dbook, book):
     dlg = new(dbook, book)
     assert turn(dlg, book, "I need a copy of my invoice")["dialogue"]["step"] == "ask_number"
-    r = turn(dlg, book, "I need a copy of my invoice.")
-    assert r["dialogue"]["step"] == "number_skipped" and r["template_id"] == "intents.get_invoice.reply"
-    assert r["intent"] == "get_invoice" and r["classified"] is True and dlg.pending is None
+    r = turn(dlg, book, "I need a copy of my invoice.")  # masih mau dibantu: tanya nomor lagi, bukan template umum
+    assert r["dialogue"]["step"] == "ask_number_retry" and r["intent"] == "get_invoice"
 
 
 def test_new_request_cancels_question(dbook, book):
@@ -301,9 +306,13 @@ def _to_confirm(dbook, book, intent: str, status: str):
 @pytest.mark.parametrize("status", ORDER_STEPS)
 def test_action_checks_status_before_confirming(dbook, book, intent, status):
     dlg, r, _num = _to_confirm(dbook, book, intent, status)
-    allowed = status in RAW["dialogue"]["order_actions"][intent]["allowed"]
-    assert r["intent"] == intent and r["order"]["status"] == status
-    if allowed:
+    a = RAW["dialogue"]["order_actions"][intent]
+    allowed, offer = status in a["allowed"], a.get("offer", {}).get(status)
+    assert r["intent"] == (offer or intent) and r["order"]["status"] == status
+    if offer:  # tidak boleh, tapi aksi lain ditawarkan sebagai pertanyaan yes/no
+        assert r["dialogue"]["step"] == "offer_action" and "yes or no" in r["reply"]
+        assert dlg.pending["step"] == "confirm" and dlg.pending["intent"] == offer
+    elif allowed:
         assert r["dialogue"]["step"] == "confirm_action" and "yes or no" in r["reply"]
         assert dlg.pending["step"] == "confirm"
     else:
@@ -338,8 +347,16 @@ def test_misunderstanding_escalates_to_choices_then_agent(dbook, book):
     r1, r2, r3 = steps(dlg, book, "blah blah", "something else", "still nothing")
     assert r1["fallback"] == "low_confidence" and r1["dialogue"] is None
     assert r2["dialogue"]["step"] == "fallback_choices" and "order" in r2["reply"]
-    assert r3["dialogue"]["step"] == "fallback_handoff" and r3["handoff"] == {"demo": True}
+    assert r3["dialogue"]["step"] == "fallback_offer_agent" and "handoff" not in r3  # ditawarkan, belum disambungkan
+    assert turn(dlg, book, "yes")["handoff"] == {"demo": True}
     assert turn(dlg, book, "blah")["dialogue"] is None  # hitungan mulai dari nol lagi
+
+
+def test_declined_agent_offer(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "blah blah", "something else", "still nothing")
+    r = turn(dlg, book, "no thanks")
+    assert r["dialogue"]["step"] == "agent_declined" and "handoff" not in r and dlg.pending is None
 
 
 def test_understood_turn_resets_misunderstanding_count(dbook, book):
@@ -395,6 +412,10 @@ def broken(mutate) -> dict:
     (lambda d: d["order_actions"]["cancel_order"].update(allowed=["lost"]), "allowed"),
     (lambda d: d["order_actions"].update(not_an_intent={}), "tidak dikenal"),
     (lambda d: d.pop("fallback"), "fallback"),
+    (lambda d: d["order_actions"]["get_refund"].update(offer={"shipped": "cancel_order"}), "offer"),
+    (lambda d: d["send_invoice"]["intents"].append("complaint"), "ask_number"),
+    (lambda d: d["send_invoice"].update(sent="Sent to {email}."), "placeholder"),
+    (lambda d: d["offer_agent"].pop("declined"), "declined"),
 ])
 def test_invalid_dialogue_section_is_rejected(book, mutate, needle):
     with pytest.raises(ReplyConfigError, match=needle):
@@ -459,9 +480,9 @@ def test_changed_address_is_remembered_in_session(dbook, book):
     dlg, _ = _to_heard_confirm(dbook, book)
     num = dlg.pending["number"]
     turn(dlg, book, "yes")
-    turn(dlg, book, "where is my order")
-    r = turn(dlg, book, spell_digits(num))  # sudah terverifikasi: langsung status
+    r = turn(dlg, book, "where is my order")  # pesanan yang sedang dibahas: tanpa nomor lagi
     assert r["dialogue"]["step"] == "order_status" and r["order"]["address"] == "be new square"
+    assert r["order"]["number"] == num
 
 
 def test_partial_number_is_asked_again(dbook, book):
@@ -508,3 +529,58 @@ def test_typed_input_without_a_waiting_step_is_ignored(dbook, book):
     assert dlg.respond_typed("1234") is None
     turn(dlg, book, "Where is my order?")
     assert dlg.respond_typed("12")["dialogue"]["step"] == "ask_number_retry"
+
+
+# ------------------------------------------------------------------ konteks sesi
+def _tracked(dbook, book, status: str = "ordered"):
+    dlg = new(dbook, book)
+    num = _num_with_status(status)
+    steps(dlg, book, "Where is my order?", spell_digits(num), "yes")
+    dlg.respond_typed(PHONE)
+    return dlg, num
+
+
+def test_phone_is_verified_once_per_session(dbook, book):
+    dlg, _ = _tracked(dbook, book)
+    other = _num_with_status("packed")
+    assert turn(dlg, book, "i want to check another order")["dialogue"]["step"] == "ask_number"
+    steps(dlg, book, spell_digits(other))
+    r = turn(dlg, book, "yes")
+    assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == other  # tanpa kode HP lagi
+
+
+def test_follow_up_uses_the_order_being_discussed(dbook, book):
+    dlg, num = _tracked(dbook, book, "packed")
+    r = turn(dlg, book, "cancel my order")
+    assert r["dialogue"]["step"] == "confirm_action" and r["number"] == num and num in r["reply"]
+
+
+def test_cancelled_order_stays_cancelled(dbook, book):
+    dlg, _ = _tracked(dbook, book)
+    steps(dlg, book, "cancel my order", "yes")
+    r = turn(dlg, book, "change my order")
+    assert r["dialogue"]["step"] == "order_cancelled" and r["template_id"] == "dialogue.cancelled_order.action"
+    r = turn(dlg, book, "where is my order")
+    assert r["template_id"] == "dialogue.cancelled_order.status" and r["order"]["status"] == "cancelled"
+
+
+def test_refund_before_shipping_offers_cancel(dbook, book):
+    dlg, _ = _tracked(dbook, book)
+    r = turn(dlg, book, "refund my order")
+    assert r["dialogue"]["step"] == "offer_action" and r["intent"] == "cancel_order"
+    r = turn(dlg, book, "yes")
+    assert r["dialogue"]["step"] == "action_done" and r["order"]["status"] == "cancelled"
+
+
+def test_payment_issue_answers_then_offers_agent(dbook, book):
+    dlg = new(dbook, book)
+    r = turn(dlg, book, "my payment failed")
+    assert r["dialogue"]["step"] == "agent_offer" and r["reply"].endswith("customer service agent?")
+    assert "handoff" not in r
+    assert turn(dlg, book, "yes please")["handoff"] == {"demo": True}
+
+
+def test_plural_digit_words_from_asr():
+    assert spoken_number("invoice for order one two three four fives") == "12345"
+    assert spoken_number("one two six sixes") == "1266"
+

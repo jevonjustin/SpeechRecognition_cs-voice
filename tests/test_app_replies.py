@@ -215,13 +215,17 @@ def test_intent_templates_are_faq_answers(where, tpl):
     assert "?" not in tpl, where
     assert not any(b in low for b in BANNED), (where, [b for b in BANNED if b in low])
     assert len(tpl.split()) <= INTENT_MAX_WORDS, where
-    assert 1 <= tpl.count(".") <= 3, where  # 1-2 kalimat (+ titik di dalam nama menu tidak ada)
+    steps = tpl.split("\n")[1:]
+    if steps:  # pembuka + langkah "- ..." (UI menampilkannya sebagai daftar bernomor)
+        assert 2 <= len(steps) <= 6 and all(x.startswith("- ") for x in steps), where
+    else:
+        assert 1 <= tpl.count(".") <= 3, where  # 1-3 kalimat
 
 
 @pytest.mark.parametrize("intent", sorted(k for k, v in RAW["intents"].items() if "reply_with_number" in v))
 def test_number_version_confirms_number_first(intent):
     tpl = RAW["intents"][intent]["reply_with_number"]
-    assert tpl.startswith(("For order {number},", "For invoice {number},")), tpl
+    assert "{number}" in tpl.split("\n")[0], tpl  # nomor disebut di kalimat pertama
 
 
 def test_low_confidence_asks_to_rephrase_with_two_examples():
@@ -253,8 +257,9 @@ def test_smalltalk_after_text_norm(book, text, kind):
     assert build_reply(text, fake("track_order", 0.99), book, threshold=0.8)["smalltalk"] == kind
 
 
-def test_greeting_mentions_example_requests():
-    assert RAW["smalltalk"]["greeting"]["reply"].count('"') == 4
+def test_greeting_mentions_what_kiko_can_help_with():
+    low = RAW["smalltalk"]["greeting"]["reply"].lower()
+    assert all(w in low for w in ("order", "refund", "invoice", "account"))
 
 
 def test_smalltalk_single_phrase_up_to_four_words(book):
@@ -312,7 +317,7 @@ def test_question_mark_in_intent_template_is_rejected():
 
 
 def test_too_long_intent_template_is_rejected():
-    assert "maksimal" in _bad(lambda d: d["intents"]["review"].__setitem__("reply", " ".join(["word"] * 41) + "."))
+    assert "maksimal" in _bad(lambda d: d["intents"]["review"].__setitem__("reply", " ".join(["word"] * (INTENT_MAX_WORDS + 1)) + "."))
 
 
 def test_missing_smalltalk_is_rejected():

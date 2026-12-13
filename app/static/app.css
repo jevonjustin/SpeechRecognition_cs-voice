@@ -684,6 +684,10 @@ body.is-resizing .resizer::after {
   background: var(--raise);
   border-radius: 16px 16px 16px 4px;
 }
+.bubble .reply-line { margin: 0; }
+.bubble .reply-line + .reply-line, .bubble .reply-steps + .reply-line { margin-top: 6px; }
+.bubble .reply-steps { margin: 6px 0 0; padding-left: 22px; }
+.bubble .reply-steps li + li { margin-top: 3px; }
 .msg-bot .bubble.is-fallback {
   box-shadow: inset 3px 0 0 var(--warn);
 }

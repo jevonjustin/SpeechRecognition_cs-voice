@@ -36,7 +36,7 @@ SMALLTALK = ("greeting", "how_are_you", "thanks", "goodbye")
 SMALLTALK_MAX_WORDS = 4          # panjang maksimal SATU frasa di replies.json
 SMALLTALK_COMBO_MAX_WORDS = 6    # giliran boleh berupa gabungan frasa, total maksimal 6 kata
 SMALLTALK_PRIORITY = ("goodbye", "thanks", "how_are_you", "greeting")  # ada goodbye -> goodbye; ada thanks -> thanks
-INTENT_MAX_WORDS = 40  # template intent: jawaban FAQ 1-2 kalimat
+INTENT_MAX_WORDS = 60  # template intent: jawaban FAQ singkat (kalimat atau langkah "- ")
 NUMBER_MIN_DIGITS = 4
 # Satu kata yang dianggap tidak bermakna (setelah text_norm): pengisi/backchannel dan halusinasi Whisper yang umum
 # pada hening ("you"). Selain daftar ini: kata < 3 huruf atau hanya angka. Kata tunggal lain (mis. "refund",
