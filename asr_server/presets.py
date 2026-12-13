@@ -33,7 +33,7 @@ PRESETS: dict[str, dict] = {
                        "condition_on_previous_text": False},
     # Kiko live app: guard_ngram + kosakata domain + VAD/ambang lebih ketat. TIDAK dipakai evaluasi WER.
     # no_repeat_ngram_size 6 = batas atas digit sama berturut-turut. 4 memotong "two" x5 jadi x4; 8 membiarkan Whisper
-    # melantur ("two" x5 terdengar x8). Nomor yang salah dengar ditangani baca ulang + kotak ketik di app/dialogue.py,
+    # melantur ("two" x5 terdengar x8). Nomor yang salah dengar ditangani baca ulang + kotak ketik di app/dialogue/,
     # loop halusinasi lain oleh app/textfilter.py.
     "kiko_app": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False,
                  "no_repeat_ngram_size": 6,

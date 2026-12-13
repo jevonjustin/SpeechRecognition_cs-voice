@@ -93,7 +93,8 @@ silence. With `--source browser` the tab also stops sending real audio, and a se
 
 A session ends by itself when you say goodbye ("bye", "that's all, thank you") or after `--idle-end-s` seconds without
 speech (default 120; muted time counts as no speech). The live app also runs a small **demo dialogue** on top of the
-single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/replies.json`):
+single-turn replies (`app/dialogue/`: `flow.py` conversation steps, `parse.py` spoken numbers and yes/no,
+`book.py` config checks, `demo.py` demo orders; texts in the `dialogue` section of `app/replies.json`):
 
 - Order requests (track, invoice, cancel, change the order or the address, refund) follow the same safe steps: Kiko
   asks for the order number (said digit by digit, e.g. "five eight two zero one"), **reads it back** ("I heard ...,

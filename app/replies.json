@@ -191,7 +191,7 @@
     }
   },
   "dialogue": {
-    "_about": "Percakapan lanjutan DEMO (app/dialogue.py), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. Intent pesanan: ask_number (tanya nomor) -> readback (baca ulang per digit, {digits}) -> verify (empat digit terakhir HP, diketik di kotak input; DEMO: demo_phone_last4) -> order_status (status pesanan DEMO, {number} dan {date} wajib) atau order_actions (cek status: allowed, selain itu not_allowed; lalu konfirmasi yes/no) atau reply_with_number. human_agent dan fallback.handoff: simulasi agen, teks harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
+    "_about": "Percakapan lanjutan DEMO (app/dialogue/), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. Intent pesanan: ask_number (tanya nomor) -> readback (baca ulang per digit, {digits}) -> verify (empat digit terakhir HP, diketik di kotak input; DEMO: demo_phone_last4) -> order_status (status pesanan DEMO, {number} dan {date} wajib) atau order_actions (cek status: allowed, selain itu not_allowed; lalu konfirmasi yes/no) atau reply_with_number. human_agent: simulasi agen, teks harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
     "ask_number": {
       "intents": [
         "track_order",

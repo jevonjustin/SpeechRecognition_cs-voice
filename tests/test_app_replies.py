@@ -23,11 +23,6 @@ LABELS = load_labels()
 RAW = json.loads(REPLIES_JSON.read_text(encoding="utf-8"))
 
 
-@pytest.fixture(scope="module")
-def book() -> ReplyBook:
-    return ReplyBook.load()
-
-
 def fake(intent: str, conf: float):
     calls = []
 

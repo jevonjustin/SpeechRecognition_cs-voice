@@ -2,6 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
+  // ---------------- Constants + State ----------------
   // Audio bar rest proportions matching Figma Listening indicator (7 bars: 10, 18, 24, 28, 24, 18, 10)
   const BAR_WEIGHTS = [0.36, 0.64, 0.86, 1.0, 0.86, 0.64, 0.36];
   const ALERT_ICONS = {
@@ -46,7 +47,7 @@
   let quietTimer = null;
   let heardVoice = false;
   let greetingShown = false;
-  // Demo dialogue (server: app/dialogue.py)
+  // Demo dialogue (server: app/dialogue/)
   // Stage hint per dialogue step while Kiko waits for an answer
   const STEP_HINTS = {
     ask_number: "Say your order number, or type it below",
@@ -589,6 +590,7 @@
     renderStage();
   }
 
+  // ---------------- Transcript + Reply Events ----------------
   function onPartial(e) {
     const t = ensureTurn(e.session, e.turn);
     if (t.final) return;
@@ -706,6 +708,7 @@
     renderStage();
   }
 
+  // ---------------- Dialogue Extras (order card, typing box, choice buttons) ----------------
   // Order card, simulated agent, typing box, and the stage hint for one reply. active = newest reply of the live
   // session: only then does the agent wait start and the typing box accept input.
   function addDialogueExtras(r, botEl, key, active) {
@@ -1241,6 +1244,7 @@
     }
   });
 
+  // ---------------- Sidebar Resize ----------------
   // Sidebar drag-to-resize (desktop): drag left/right edge, double-click to reset to 455px
   const SIDEBAR_DEFAULT = 455;
   const SIDEBAR_MIN = 320;

@@ -17,7 +17,7 @@ Tahap B (intent + balasan): setiap final -> event intent_start (UI "thinking..."
                       = final_s + intent_wait + inference + template; kirim WebSocket lokal + render browser
                       tidak termasuk (tidak bisa diukur dengan jam backend)
 
-Percakapan lanjutan demo (app/dialogue.py; --no-dialogue mematikan): satu Dialogue per sesi mengubah balasan sebelum
+Percakapan lanjutan demo (app/dialogue/; --no-dialogue mematikan): satu Dialogue per sesi mengubah balasan sebelum
 event reply (tanya nomor pesanan, kartu pesanan demo, simulasi agen). reply.end_session (goodbye) mengakhiri sesi;
 sesi juga berakhir sendiri setelah idle_end_s tanpa ucapan. Alasan berakhir dikirim di status "stopped" (reason).
 """
@@ -158,7 +158,7 @@ class Engine:
         self._mute_t = 0.0
         self._dialog = None      # Dialogue sesi yang sedang berjalan (ketikan dari kotak input masuk ke sini)
         self._typed_t = 0.0      # ketikan terakhir: dihitung aktif untuk idle_end_s
-        # percakapan lanjutan demo (app/dialogue.py; None = mati) dan akhir sesi otomatis
+        # percakapan lanjutan demo (app/dialogue/; None = mati) dan akhir sesi otomatis
         self.dialogue_book = dialogue_book
         self.idle_end_s = idle_end_s  # sesi berakhir setelah N detik tanpa ucapan (0 = tidak pernah)
         self._end_reason: str | None = None  # alasan sesi berakhir, dikirim di status "stopped" (reason)
