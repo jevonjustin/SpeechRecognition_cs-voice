@@ -48,6 +48,7 @@ def clf(table: dict[str, tuple[str, float]]):
 
 TABLE = {
     "where is my order": ("track_order", 0.97),
+    "where is my order one zero zero": ("track_order", 0.97),
     "i need a copy of my invoice": ("get_invoice", 0.95),
     "i want to talk to a human agent": ("contact_human_agent", 0.99),
     "i want to track order 58201": ("track_order", 0.98),
@@ -452,6 +453,22 @@ def test_heard_address_confirmed_after_verify(dbook, book):
     assert r["order"]["new_address"] == "be new square"
     r = turn(dlg, book, "yes")
     assert r["dialogue"]["step"] == "action_done" and r["order"]["address"] == "be new square"
+
+
+def test_changed_address_is_remembered_in_session(dbook, book):
+    dlg, _ = _to_heard_confirm(dbook, book)
+    num = dlg.pending["number"]
+    turn(dlg, book, "yes")
+    turn(dlg, book, "where is my order")
+    r = turn(dlg, book, spell_digits(num))  # sudah terverifikasi: langsung status
+    assert r["dialogue"]["step"] == "order_status" and r["order"]["address"] == "be new square"
+
+
+def test_partial_number_is_asked_again(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?")
+    r = turn(dlg, book, "where is my order one zero zero")  # nomor terlalu pendek: tanya ulang, bukan jawaban umum
+    assert r["dialogue"]["step"] == "ask_number_retry"
 
 
 def test_heard_address_no_asks_to_type(dbook, book):

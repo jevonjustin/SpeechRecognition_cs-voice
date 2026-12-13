@@ -363,6 +363,7 @@ class Dialogue:
         self.book, self.replies = book, replies
         self.pending: dict | None = None  # langkah yang sedang ditunggu: {"step", "intent", "tries", ...}
         self.verified: set[str] = set()   # nomor pesanan yang sudah lolos verifikasi di sesi ini
+        self.changed: dict[str, dict] = {}  # perubahan DEMO yang sudah dikonfirmasi di sesi ini (nomor -> field)
         self.misses = 0                    # gagal paham beruntun (low_confidence / empty_input)
         self.heard_address: str | None = None  # alamat dari permintaan ganti alamat, dipakai setelah verifikasi
         self._today = today  # callable -> date (uji)
@@ -452,7 +453,7 @@ class Dialogue:
         new_request = confident and r.get("intent") != p["intent"] and not (num and only_number(text))
         if num is not None and not new_request:
             return self._readback(r, p["intent"], num, "number_answer")
-        if confident and r.get("intent") == p["intent"]:
+        if confident and r.get("intent") == p["intent"] and spoken_number(text, min_digits=1) is None:
             # permintaan yang sama diulang tanpa nomor: beri jawaban umum intent itu, bukan "nomor tidak tertangkap"
             return self._general(r, p["intent"], "number_skipped")
         if new_request or r.get("smalltalk"):
@@ -538,6 +539,8 @@ class Dialogue:
         self.pending = None
         if ans == "yes":
             order = with_address(p["order"], p["address"], done=True)
+            if p["address"]:
+                self.changed.setdefault(n, {})["address"] = p["address"]  # dipakai lagi di sisa sesi
             r["order"] = {**order, "status": a["card_status"]} if a.get("card_status") else order
             return self._say(r, p["intent"], a["done"].format(number=n, address=p["address"]),
                              f"dialogue.order_actions.{p['intent']}.done", "action_done", number=n)
@@ -564,7 +567,7 @@ class Dialogue:
     def _continue(self, r: dict, intent: str, num: str) -> dict:
         """Nomor sudah benar dan terverifikasi: jawab sesuai jenis intent."""
         self.pending, heard, self.heard_address = None, self.heard_address, None
-        order = demo_order(num, self._today() if self._today else None)
+        order = {**demo_order(num, self._today() if self._today else None), **self.changed.get(num, {})}
         if intent in self.book.actions:
             a = self.book.actions[intent]
             r["order"] = order
