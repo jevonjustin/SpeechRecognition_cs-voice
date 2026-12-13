@@ -332,10 +332,12 @@
         "complaint"
       ],
       "ask": "Would you like me to connect you to a customer service agent?",
-      "declined": "No problem! If you need anything else, just ask."
+      "declined": "No problem! If you need anything else, just ask.",
+      "yes_label": "Connect to an agent",
+      "no_label": "No thanks"
     },
     "clarify": {
-      "_about": "Confidence di bawah ambang tapi tebakan teratas >= min_confidence: Kiko bertanya dulu (yes -> diproses sebagai intent itu, no -> pilihan topik). what = frasa per intent.",
+      "_about": "Model ragu (di bawah ambang): Kiko bertanya dulu, dengan tombol. Tebakan dari kata kunci (lapisan aturan cadangan, frasa terpanjang menang) dan/atau tebakan model >= min_confidence; dua tebakan -> ask_two. conflicts: model YAKIN tapi kalimat memuat words (dan tidak memuat unless) -> tanya alternative atau intent model. Jawaban: nama pilihan, the first/second one, yes (satu pilihan), no/something else -> pilihan topik. what = frasa per intent (juga label tombol). Frasa keywords ditulis dalam bentuk text_norm (huruf kecil, tanpa tanda baca).",
       "ask": "Sorry, I'm not completely sure. Do you want to {what}?",
       "min_confidence": 0.45,
       "what": {
@@ -366,7 +368,257 @@
         "switch_account": "switch your account type",
         "track_order": "track an order",
         "track_refund": "check on a refund"
-      }
+      },
+      "ask_two": "Sorry, I'm not completely sure. Do you want to {what}, or {other}?",
+      "pick_one": "Which one do you mean? You can say it, or tap one of the buttons.",
+      "none_label": "Something else",
+      "keywords": {
+        "track_order": [
+          "track",
+          "where is my order",
+          "wheres my order",
+          "order status",
+          "status of my order",
+          "check my order",
+          "check an order",
+          "check another order",
+          "check on my order"
+        ],
+        "delivery_period": [
+          "when will",
+          "arrive",
+          "how long",
+          "delivery time",
+          "eta"
+        ],
+        "delivery_options": [
+          "delivery options",
+          "shipping options",
+          "shipping methods",
+          "express delivery",
+          "same day"
+        ],
+        "cancel_order": [
+          "cancel"
+        ],
+        "check_cancellation_fee": [
+          "cancellation fee",
+          "cancel fee",
+          "cancellation charge",
+          "penalty"
+        ],
+        "change_order": [
+          "change my order",
+          "edit my order",
+          "change the items",
+          "modify my order",
+          "add an item",
+          "remove an item"
+        ],
+        "change_shipping_address": [
+          "shipping address",
+          "delivery address",
+          "change the address",
+          "change my address",
+          "ship it to",
+          "send it to"
+        ],
+        "set_up_shipping_address": [
+          "add an address",
+          "add a new address",
+          "save an address",
+          "set up an address"
+        ],
+        "place_order": [
+          "place an order",
+          "make an order",
+          "buy",
+          "purchase"
+        ],
+        "get_invoice": [
+          "invoice",
+          "receipt",
+          "bill"
+        ],
+        "check_invoice": [
+          "see my invoice",
+          "view my invoice",
+          "check my invoice",
+          "see the invoice",
+          "check the invoice"
+        ],
+        "check_payment_methods": [
+          "payment method",
+          "payment methods",
+          "payment options",
+          "pay with",
+          "credit card",
+          "paypal"
+        ],
+        "payment_issue": [
+          "payment failed",
+          "payment problem",
+          "payment issue",
+          "charged twice",
+          "card declined",
+          "declined",
+          "charged"
+        ],
+        "get_refund": [
+          "refund",
+          "money back",
+          "return the item",
+          "return my item",
+          "reimburse",
+          "reimbursement"
+        ],
+        "track_refund": [
+          "refund status",
+          "status of my refund",
+          "where is my refund",
+          "track my refund"
+        ],
+        "check_refund_policy": [
+          "refund policy",
+          "return policy"
+        ],
+        "complaint": [
+          "complain",
+          "complaint",
+          "broken",
+          "damaged",
+          "defective",
+          "wrong item",
+          "not happy",
+          "unhappy",
+          "terrible",
+          "awful"
+        ],
+        "review": [
+          "review",
+          "feedback",
+          "rating"
+        ],
+        "contact_customer_service": [
+          "customer service",
+          "customer support",
+          "contact you",
+          "call you"
+        ],
+        "contact_human_agent": [
+          "human",
+          "real person",
+          "agent",
+          "operator",
+          "talk to someone",
+          "talk to a person"
+        ],
+        "create_account": [
+          "create an account",
+          "sign up",
+          "open an account",
+          "new account",
+          "register"
+        ],
+        "delete_account": [
+          "delete my account",
+          "close my account",
+          "remove my account",
+          "delete account"
+        ],
+        "edit_account": [
+          "email",
+          "username",
+          "account details",
+          "profile",
+          "change my name",
+          "phone number"
+        ],
+        "recover_password": [
+          "password",
+          "forgot",
+          "reset",
+          "locked out",
+          "cant log in",
+          "cant sign in"
+        ],
+        "registration_problems": [
+          "cant sign up",
+          "cannot sign up",
+          "cant register",
+          "registration"
+        ],
+        "switch_account": [
+          "switch account",
+          "switch my account",
+          "account type",
+          "upgrade my account",
+          "business account",
+          "premium"
+        ],
+        "newsletter_subscription": [
+          "newsletter",
+          "unsubscribe",
+          "subscribe",
+          "marketing emails"
+        ]
+      },
+      "conflicts": [
+        {
+          "intent": "change_shipping_address",
+          "words": [
+            "email",
+            "password",
+            "username",
+            "name",
+            "phone"
+          ],
+          "alternative": "edit_account"
+        },
+        {
+          "intent": "change_order",
+          "words": [
+            "check",
+            "track",
+            "status",
+            "where"
+          ],
+          "unless": [
+            "change",
+            "edit",
+            "modify",
+            "add",
+            "remove"
+          ],
+          "alternative": "track_order"
+        },
+        {
+          "intent": "change_order",
+          "words": [
+            "refund",
+            "reimburse",
+            "reimbursement"
+          ],
+          "alternative": "get_refund"
+        },
+        {
+          "intent": "track_order",
+          "words": [
+            "refund",
+            "reimbursement"
+          ],
+          "alternative": "track_refund"
+        },
+        {
+          "intent": "track_order",
+          "words": [
+            "invoice",
+            "receipt",
+            "bill"
+          ],
+          "alternative": "check_invoice"
+        }
+      ]
     },
     "fallback": {
       "choices": "Sorry, I'm still not sure what you need. Is it about an order, a refund, an invoice, or your account?",

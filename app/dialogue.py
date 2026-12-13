@@ -28,7 +28,9 @@ Setelah verifikasi: track_order/delivery_period (order_status) -> status pesanan
 cancelled_order); order_actions -> alur konfirmasi, atau tawaran aksi lain (offer, mis. refund sebelum dikirim ->
 cancel); send_invoice -> email diketik lalu "terkirim"; intent lain -> template reply_with_number. offer_agent:
 jawab dulu lalu tawarkan agen (yes/no atau tombol), juga setelah gagal paham ketiga. clarify: confidence di bawah
-ambang tapi tebakan teratas cukup -> "Do you want to ...?" dulu, bukan langsung "not sure". Langkah yang menunggu ketikan menandai balasannya dengan input (jenis
+ambang -> "Do you want to ...?" (atau dua pilihan, dengan tombol) dari kata kunci cadangan (clarify.keywords) dan/atau
+tebakan model, bukan langsung "not sure". Model yakin tapi kalimat memuat kata yang bertentangan (clarify.conflicts,
+mis. "change my EMAIL address") -> ditanya dulu juga. Langkah yang menunggu ketikan menandai balasannya dengan input (jenis
 kotak: phone, address, order_number); ketikan masuk lewat respond_typed. Nomor pesanan bisa diketik setelah gagal
 diucapkan (tanpa baca ulang: angkanya terlihat di layar). contact_human_agent -> simulasi agen. Gagal paham beruntun
 (low_confidence/empty_input): ke-2 -> Kiko memberi pilihan topik, ke-3 -> menawarkan agen. goodbye -> sesi berakhir.
@@ -50,6 +52,7 @@ from .replies import (
     ReplyConfigError,
     _fields,
     extract_number,
+    text_norm,
 )
 
 ORDER_STEPS = ("ordered", "packed", "shipped", "delivered")
@@ -208,7 +211,11 @@ HEARD_ADDRESS_TEXTS = {"confirm_heard": ({"number", "address"}, {"item", "date"}
 ADDRESS_MIN_CHARS = 10  # alamat (ketikan atau ucapan) yang lebih pendek ditanya ulang / diabaikan
 FALLBACK_TEXTS = {"choices": (set(), set()), "offer_agent": (set(), set())}
 CANCELLED_TEXTS = {"status": ({"number"}, set()), "action": ({"number"}, set())}
-OFFER_AGENT_TEXTS = {"ask": (set(), set()), "declined": (set(), set())}
+OFFER_AGENT_TEXTS = {"ask": (set(), set()), "declined": (set(), set()), "yes_label": (set(), set()),
+                     "no_label": (set(), set())}
+CLARIFY_TEXTS = {"ask": ({"what"}, set()), "ask_two": ({"what", "other"}, set()), "pick_one": (set(), set()),
+                 "none_label": (set(), set())}
+_FIRST, _SECOND = frozenset({"first", "former"}), frozenset({"second", "latter", "last"})
 INVOICE_TEXTS = {"ask_email": ({"number"}, set()), "email_retry": (set(), set()), "sent": ({"number", "email"}, set())}
 SECTIONS = ("ask_number", "readback", "verify", "order_status", "cancelled_order", "order_actions", "send_invoice",
             "human_agent", "offer_agent", "clarify", "fallback")
@@ -246,9 +253,35 @@ class DialogueBook:
         self.offer_agent: dict[str, str] = {k: data["offer_agent"][k] for k in OFFER_AGENT_TEXTS}
         self.invoice_intents: list[str] = list(data["send_invoice"]["intents"])
         self.invoice: dict[str, str] = {k: data["send_invoice"][k] for k in INVOICE_TEXTS}
-        self.clarify_ask: str = data["clarify"]["ask"]
-        self.clarify_min: float = float(data["clarify"]["min_confidence"])
-        self.clarify_what: dict[str, str] = dict(data["clarify"]["what"])
+        c = data["clarify"]
+        self.clarify: dict[str, str] = {k: c[k] for k in CLARIFY_TEXTS}
+        self.clarify_min: float = float(c["min_confidence"])
+        self.clarify_what: dict[str, str] = dict(c["what"])
+        self.keywords: dict[str, list[str]] = {k: list(v) for k, v in c["keywords"].items()}
+        self.conflicts: list[dict] = list(c["conflicts"])
+
+    def keyword_intent(self, tn: str, among=None) -> str | None:
+        """Intent dari kata kunci terpanjang yang ada di text_norm (frasa utuh). Seri antar intent -> None."""
+        best, best_len = [], 0
+        padded = f" {tn} "
+        for intent, phrases in self.keywords.items():
+            if among is not None and intent not in among:
+                continue
+            n = max((len(ph.split()) for ph in phrases if f" {ph} " in padded), default=0)
+            if n > best_len:
+                best, best_len = [intent], n
+            elif n and n == best_len:
+                best.append(intent)
+        return best[0] if len(best) == 1 else None
+
+    def conflict(self, intent: str, tn: str) -> str | None:
+        """Intent pengganti bila model yakin tapi kalimatnya memuat kata yang bertentangan ("change my EMAIL
+        address" bukan alamat kirim). None bila tidak ada."""
+        words = set(tn.split())
+        for c in self.conflicts:
+            if c["intent"] == intent and words & set(c["words"]) and not words & set(c.get("unless", [])):
+                return c["alternative"]
+        return None
 
     @classmethod
     def load(cls, path: Path, book: ReplyBook) -> DialogueBook | None:
@@ -396,7 +429,28 @@ class DialogueBook:
             texts("dialogue.send_invoice", invoice, INVOICE_TEXTS)
             keys("dialogue.send_invoice", invoice, {"intents", *INVOICE_TEXTS})
         if clarify:
-            text("dialogue.clarify.ask", clarify.get("ask"), {"what"})
+            texts("dialogue.clarify", clarify, CLARIFY_TEXTS)
+            kws = clarify.get("keywords")
+            if not isinstance(kws, dict) or not kws:
+                p.append("dialogue.clarify.keywords: harus objek intent -> daftar frasa")
+                kws = {}
+            for x, phs in kws.items():
+                if x not in labels:
+                    p.append(f"dialogue.clarify.keywords: intent tidak dikenal model '{x}'")
+                if not isinstance(phs, list) or not phs or not all(
+                        isinstance(ph, str) and ph and ph == text_norm(ph) for ph in phs):
+                    p.append(f"dialogue.clarify.keywords.{x}: harus daftar frasa dalam bentuk text_norm")
+            cons = clarify.get("conflicts")
+            if not isinstance(cons, list):
+                p.append("dialogue.clarify.conflicts: harus daftar")
+                cons = []
+            for i, c in enumerate(cons):
+                ok = (isinstance(c, dict) and c.get("intent") in labels and c.get("alternative") in labels
+                      and isinstance(c.get("words"), list) and c["words"]
+                      and isinstance(c.get("unless", []), list) and set(c) <= {"intent", "words", "unless", "alternative"})
+                if not ok:
+                    p.append(f"dialogue.clarify.conflicts[{i}]: butuh intent, alternative (intent model), words, "
+                             f"opsional unless")
             mc = clarify.get("min_confidence")
             if not isinstance(mc, (int, float)) or isinstance(mc, bool) or not 0 < mc < 1:
                 p.append("dialogue.clarify.min_confidence: harus angka di antara 0 dan 1")
@@ -408,7 +462,10 @@ class DialogueBook:
                     if x not in labels:
                         p.append(f"dialogue.clarify.what: intent tidak dikenal model '{x}'")
                     text(f"dialogue.clarify.what.{x}", phrase, set())
-            keys("dialogue.clarify", clarify, {"ask", "min_confidence", "what"})
+            have = set(what) if isinstance(what, dict) else set()
+            for x in {*kws, *(c.get("alternative") for c in cons if isinstance(c, dict))} - have:
+                p.append(f"dialogue.clarify.what: frasa untuk '{x}' tidak ada")
+            keys("dialogue.clarify", clarify, {*CLARIFY_TEXTS, "min_confidence", "what", "keywords", "conflicts"})
         if agent:
             intents("dialogue.human_agent", agent)
             text("dialogue.human_agent.reply", agent.get("reply"), set())
@@ -467,12 +524,13 @@ class Dialogue:
         """Ketikan dari kotak input. None bila tidak ada langkah yang menunggu ketikan. text_final hanya memuat versi
         yang aman ditampilkan/dicatat (digit HP disamarkan)."""
         p = self.pending
-        if p is None or p["step"] not in ("number", "readback", "verify", "address", "confirm", "email", "agent_offer"):
+        if p is None or p["step"] not in ("number", "readback", "verify", "address", "confirm", "email", "agent_offer",
+                                          "clarify"):
             return None
         if p["step"] == "confirm" and not p.get("heard"):
             return None  # konfirmasi aksi biasa hanya dengan yes/no
         value = (value or "").strip()
-        r = {"text_final": value, "typed": True, "intent": p["intent"], "classified": False, "confidence": None,
+        r = {"text_final": value, "typed": True, "intent": p.get("intent"), "classified": False, "confidence": None,
              "top3": None, "fallback": None, "smalltalk": None, "template_id": None, "dialogue": None}
         if p["step"] == "verify":
             r["text_final"] = "•" * len(value)
@@ -481,9 +539,14 @@ class Dialogue:
             return self._take_address(r, value)
         if p["step"] == "email":
             return self._take_email(r, value)
-        if p["step"] == "agent_offer":  # tombol "Connect to an agent" / "No thanks"
-            r["text_final"] = "Connect me to an agent" if value == "yes" else "No, thanks"
-            return self._on_agent_offer(r, value, None, False)
+        if p["step"] in ("agent_offer", "clarify"):  # tombol pilihan: value = salah satu value tombol
+            labels = {o["value"]: o["label"] for o in p["buttons"]}
+            if value not in labels:
+                return None
+            r["text_final"] = labels[value]
+            if p["step"] == "agent_offer":
+                return self._on_agent_offer(r, value, None, False)
+            return self._clarified(r, value)
         num = re.sub(r"\D", "", value)  # nomor pesanan diketik: terlihat di layar, jadi tanpa baca ulang
         if len(num) < NUMBER_MIN_DIGITS:
             return self._say(r, p["intent"], self.book.ask_retry, "dialogue.ask_number.retry", "ask_number_retry",
@@ -492,7 +555,8 @@ class Dialogue:
         return self._verify_or_continue(r, p["intent"], num)
 
     # ------------------------------------------------------------------ giliran tanpa langkah yang ditunggu
-    def _fresh(self, r: dict, text: str, num: str | None, confident: bool) -> dict:
+    def _fresh(self, r: dict, text: str, num: str | None, confident: bool, checked: bool = False) -> dict:
+        """checked: intent sudah dipilih user lewat clarify, jadi tidak ditanya ulang (conflict)."""
         self.heard_address = None
         if r.get("fallback") in ("low_confidence", "empty_input"):
             return self._miss(r, text)
@@ -500,14 +564,17 @@ class Dialogue:
         if not confident:
             return r
         intent = r["intent"]
+        alt = None if checked else self.book.conflict(intent, r.get("text_norm") or text_norm(text))
+        if alt:  # model yakin, tapi kata di kalimat bertentangan: tanya dua pilihan
+            return self._ask_choice(r, text, [alt, intent], "clarify_conflict")
         if "ask_address" in self.book.actions.get(intent, {}):
             self.heard_address = spoken_address(text)  # belum dibacakan: status pesanan dicek dulu
         if intent in self.book.agent_intents:
             return self._handoff(r, self.book.agent_reply, "dialogue.human_agent.reply", "handoff")
         if intent in self.book.offer_agent_intents:  # jawab dulu, lalu tawarkan agen (tidak langsung disambungkan)
-            self.pending = {"step": "agent_offer", "intent": intent}
+            self._offer_agent(intent)
             return self._say(r, intent, f"{r['reply']}\n{self.book.offer_agent['ask']}", "dialogue.offer_agent.ask",
-                             "agent_offer", from_context=False, input_kind="agent")
+                             "agent_offer", from_context=False, buttons=self.pending["buttons"])
         if self.book.needs_number(intent):
             if num is not None:
                 return self._readback(r, intent, num, "number_in_request")
@@ -523,18 +590,15 @@ class Dialogue:
         """Gagal paham bertahap: tebakan teratas cukup yakin -> tanya dulu ("Do you want to ...?"); selain itu ke-1
         fallback biasa, ke-2 pilihan topik. Ke-3 selalu tawarkan agen (yes/no, tidak langsung disambungkan)."""
         self.misses += 1
-        top = (r.get("top3") or [{}])[0] if r.get("fallback") == "low_confidence" else {}
+        guesses = self._guesses(r, text) if r.get("fallback") == "low_confidence" else []
         if self.misses >= 3:
             self.misses = 0
-            self.pending = {"step": "agent_offer", "intent": None}
+            self._offer_agent(None)
             r.update(reply=self.book.fallback["offer_agent"], template_id="dialogue.fallback.offer_agent",
-                     input={"kind": "agent"})
+                     input={"kind": "choice", "options": self.pending["buttons"]})
             r["dialogue"] = {"step": "fallback_offer_agent", "base": _base(r)}
-        elif top.get("confidence", 0) >= self.book.clarify_min and top.get("intent") in self.book.clarify_what:
-            self.pending = {"step": "clarify", "intent": top["intent"], "text": text}
-            r.update(reply=self.book.clarify_ask.format(what=self.book.clarify_what[top["intent"]]),
-                     template_id="dialogue.clarify.ask")
-            r["dialogue"] = {"step": "clarify", "for_intent": top["intent"], "base": _base(r)}
+        elif guesses:
+            return self._ask_choice(r, text, guesses, "clarify")
         elif self.misses == 2:
             r.update(reply=self.book.fallback["choices"], template_id="dialogue.fallback.choices")
             r["dialogue"] = {"step": "fallback_choices", "base": _base(r)}
@@ -674,26 +738,79 @@ class Dialogue:
                              "agent_declined")
         return None  # bukan jawaban: tawaran batal, giliran diproses sebagai permintaan baru
 
+    def _guesses(self, r: dict, text: str) -> list[str]:
+        """Tebakan untuk giliran low_confidence: kata kunci (lapisan aturan cadangan) dan/atau tebakan model yang
+        cukup yakin. Paling banyak dua; kosong = tidak ada tebakan yang layak ditanyakan."""
+        top3 = [t for t in r.get("top3") or [] if t["intent"] in self.book.clarify_what]
+        kw = self.book.keyword_intent(r.get("text_norm") or text_norm(text))
+        model = [t["intent"] for t in top3[:2] if t["confidence"] >= self.book.clarify_min]
+        if kw:
+            first = top3[0]["intent"] if top3 else None
+            return [kw] if first in (None, kw) else [kw, first]
+        if len(model) == 1 and len(top3) > 1 and top3[0]["confidence"] - top3[1]["confidence"] < 0.25:
+            model.append(top3[1]["intent"])  # dua tebakan teratas berdekatan: tawarkan keduanya
+        return model
+
+    def _ask_choice(self, r: dict, text: str, options: list[str], step: str) -> dict:
+        """ "Do you want to X?" (satu tebakan) atau "Do you want to X or Y?" (dua), dengan tombol."""
+        what = self.book.clarify_what
+        buttons = [{"label": what[o][:1].upper() + what[o][1:], "value": o} for o in options]
+        buttons.append({"label": self.book.clarify["none_label"], "value": "none"})
+        self.pending = {"step": "clarify", "options": options, "text": text, "tries": 0, "buttons": buttons}
+        reply = (self.book.clarify["ask"].format(what=what[options[0]]) if len(options) == 1 else
+                 self.book.clarify["ask_two"].format(what=what[options[0]], other=what[options[1]]))
+        r.update(reply=reply, template_id=f"dialogue.clarify.{'ask' if len(options) == 1 else 'ask_two'}",
+                 input={"kind": "choice", "options": buttons})
+        r["dialogue"] = {"step": step, "options": options, "base": _base(r)}
+        return r
+
     def _on_clarify(self, r, text, num, confident):
-        """Jawaban untuk "Do you want to ...?": yes -> kalimat awal diproses sebagai intent itu (nomor di kalimat
-        awal tetap dipakai), no -> pilihan topik."""
-        p = self.pending
+        """Jawaban untuk pertanyaan pilihan: nama/kata kunci pilihan, "the first/second one", yes (satu pilihan),
+        atau no / something else -> pilihan topik. Permintaan baru yang jelas -> None (diproses biasa)."""
+        p, opts = self.pending, self.pending["options"]
+        words = set((r.get("text_norm") or text_norm(text)).split())
+        pick = (self.book.keyword_intent(r.get("text_norm") or text_norm(text), among=opts)
+                or (r["intent"] if confident and r.get("intent") in opts else None)
+                or (opts[0] if words & _FIRST else opts[-1] if words & _SECOND and len(opts) > 1 else None))
         ans = yes_no(text)
-        if ans == "yes":
-            self.pending, self.misses = None, 0
-            entry = self.replies.intents[p["intent"]]
-            r.update(intent=p["intent"], confidence=None, top3=None, classified=False, fallback=None, smalltalk=None,
-                     reply=entry["reply"], template_id=f"intents.{p['intent']}.reply")
-            out = self._fresh(r, p["text"], find_number(p["text"]), True)
-            if out["dialogue"] is None:
-                out["dialogue"] = {"step": "clarified", "for_intent": p["intent"], "base": _base(out)}
-            return out
-        if ans == "no":
-            self.pending = None
+        if pick is None and ans == "yes" and len(opts) == 1:
+            pick = opts[0]
+        if pick is not None:
+            return self._clarified(r, pick)
+        if ans == "no" or "else" in words:
+            return self._clarified(r, "none")
+        if confident and r.get("intent") not in opts:
+            return None
+        if p["tries"] < 1:
+            p["tries"] += 1
+            r.update(reply=self.book.clarify["pick_one"], template_id="dialogue.clarify.pick_one",
+                     input={"kind": "choice", "options": p["buttons"]})
+            r["dialogue"] = {"step": "clarify_retry", "options": opts, "base": _base(r)}
+            return r
+        return self._clarified(r, "none")
+
+    def _clarified(self, r: dict, choice: str) -> dict:
+        """Pilihan dari pertanyaan clarify: intent -> kalimat awal diproses sebagai intent itu (nomor di kalimat
+        awal tetap dipakai); "none" -> pilihan topik."""
+        p = self.pending
+        self.pending = None
+        if choice == "none":
             r.update(reply=self.book.fallback["choices"], template_id="dialogue.fallback.choices")
             r["dialogue"] = {"step": "fallback_choices", "base": _base(r)}
             return r
-        return None
+        self.misses = 0
+        entry = self.replies.intents[choice]
+        r.update(intent=choice, confidence=None, top3=None, classified=False, fallback=None, smalltalk=None,
+                 reply=entry["reply"], template_id=f"intents.{choice}.reply", text_norm=text_norm(p["text"]))
+        out = self._fresh(r, p["text"], find_number(p["text"]), True, checked=True)
+        if out["dialogue"] is None:
+            out["dialogue"] = {"step": "clarified", "for_intent": choice, "base": _base(out)}
+        return out
+
+    def _offer_agent(self, intent: str | None) -> None:
+        o = self.book.offer_agent
+        self.pending = {"step": "agent_offer", "intent": intent,
+                        "buttons": [{"label": o["yes_label"], "value": "yes"}, {"label": o["no_label"], "value": "no"}]}
 
     # ------------------------------------------------------------------ langkah alur pesanan
     def _readback(self, r: dict, intent: str, num: str, via: str) -> dict:
@@ -777,7 +894,7 @@ class Dialogue:
     # ------------------------------------------------------------------ penyusun hasil
     def _say(self, r: dict, intent: str, reply: str, template_id: str, step: str, number: str | None = None,
              via: str | None = None, from_context: bool = True, input_kind: str | None = None,
-             prefill: str | None = None) -> dict:
+             prefill: str | None = None, buttons: list[dict] | None = None) -> dict:
         base = _base(r)
         if from_context:
             self._from_context(r, intent)
@@ -789,6 +906,8 @@ class Dialogue:
             r["input"] = {"kind": input_kind}  # UI menampilkan kotak ketik jenis ini
             if prefill:
                 r["input"]["value"] = prefill  # isi awal kotak (alamat yang terdengar), bisa diedit
+        if buttons:
+            r["input"] = {"kind": "choice", "options": buttons}  # tombol jawaban (value dikirim lewat ketikan)
         return r
 
     def _general(self, r: dict, intent: str, step: str) -> dict:

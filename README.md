@@ -113,9 +113,12 @@ single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/
   (demo). Rules and texts: `dialogue` in replies.json.
 - Payment problems, complaints, and "contact customer service" get the answer first, then Kiko offers an agent. The
   answer can be said or given with the buttons on screen.
-- When the classifier is unsure (below the confidence threshold, but its best guess is at least
-  `dialogue.clarify.min_confidence`), Kiko asks "Do you want to ...?" instead of saying it didn't understand; "yes"
-  handles the original sentence as that request (an order number in it is kept).
+- When the classifier is unsure (below the confidence threshold), Kiko asks "Do you want to ...?" or "Do you want
+  to ..., or ...?" with buttons instead of saying it didn't understand. The guesses come from a keyword backup layer
+  (`dialogue.clarify.keywords`, longest phrase wins) and/or the model's top guesses (at least
+  `dialogue.clarify.min_confidence`). A confident prediction that contradicts a word in the sentence
+  (`dialogue.clarify.conflicts`, e.g. "change my email address" predicted as change_shipping_address) is checked the
+  same way. The chosen request is handled with the original sentence (an order number in it is kept).
 - Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.
 - Not understood twice in a row: Kiko lists the topics it can help with; three times: it offers an agent (it never
   connects one without a yes).

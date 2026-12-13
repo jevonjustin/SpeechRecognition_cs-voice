@@ -52,6 +52,9 @@ TABLE = {
     "i want to check another order": ("track_order", 0.95),
     "my payment failed": ("payment_issue", 0.97),
     "i want a refund for an order 98765": ("get_refund", 0.51),  # di bawah ambang: Kiko bertanya dulu
+    "i want to complain my item was broken": ("payment_issue", 0.33),  # uji E2E: tebakan model salah
+    "how about i change my email address": ("change_shipping_address", 1.0),  # uji E2E: kata "address"
+    "can i check another order": ("change_order", 0.99),  # uji E2E: "check" -> change_order
     "i need a copy of my invoice": ("get_invoice", 0.95),
     "i want to talk to a human agent": ("contact_human_agent", 0.99),
     "i want to track order 58201": ("track_order", 0.98),
@@ -606,9 +609,13 @@ def test_unsure_intent_no_lists_topics(dbook, book):
 def test_agent_offer_has_buttons(dbook, book):
     dlg = new(dbook, book)
     r = turn(dlg, book, "my payment failed")
-    assert r["input"] == {"kind": "agent"} and r["reply"].split("\n")[-1] == RAW["dialogue"]["offer_agent"]["ask"]
+    o = RAW["dialogue"]["offer_agent"]
+    assert r["input"] == {"kind": "choice", "options": [{"label": o["yes_label"], "value": "yes"},
+                                                        {"label": o["no_label"], "value": "no"}]}
+    assert r["reply"].split("\n")[-1] == o["ask"]
+    assert dlg.respond_typed("maybe") is None  # bukan value tombol
     r = dlg.respond_typed("yes")
-    assert r["handoff"] == {"demo": True} and r["text_final"] == "Connect me to an agent"
+    assert r["handoff"] == {"demo": True} and r["text_final"] == o["yes_label"]
 
 
 def test_another_order_at_email_step_asks_number(dbook, book):
@@ -616,4 +623,57 @@ def test_another_order_at_email_step_asks_number(dbook, book):
     steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes")
     dlg.respond_typed(PHONE)
     assert turn(dlg, book, "for another order")["dialogue"]["step"] == "ask_number"
+
+
+# ------------------------------------------------------------------ kata kunci cadangan + dua pilihan
+def test_keyword_and_model_guess_are_offered_together(dbook, book):
+    dlg = new(dbook, book)
+    r = turn(dlg, book, "i want to complain my item was broken")
+    assert r["dialogue"]["options"] == ["complaint", "payment_issue"] and "make a complaint" in r["reply"]
+    assert [b["value"] for b in r["input"]["options"]] == ["complaint", "payment_issue", "none"]
+    r = turn(dlg, book, "the first one")
+    assert r["intent"] == "complaint" and r["dialogue"]["step"] == "agent_offer"
+
+
+def test_choice_button_picks_intent(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "i want to complain my item was broken")
+    r = dlg.respond_typed("complaint")
+    assert r["intent"] == "complaint" and r["text_final"] == "Make a complaint"
+
+
+def test_confident_but_contradicting_words_are_checked(dbook, book):
+    dlg = new(dbook, book)
+    r = turn(dlg, book, "how about i change my email address")
+    assert r["dialogue"]["step"] == "clarify_conflict"
+    assert r["dialogue"]["options"] == ["edit_account", "change_shipping_address"]
+    r = turn(dlg, book, "the first one")
+    assert r["intent"] == "edit_account" and r["template_id"] == "intents.edit_account.reply"
+
+
+def test_check_another_order_is_not_change_order(dbook, book):
+    dlg = new(dbook, book)
+    assert turn(dlg, book, "can i check another order")["dialogue"]["options"] == ["track_order", "change_order"]
+    r = turn(dlg, book, "track it")  # kata kunci pilihan
+    assert r["intent"] == "track_order" and r["dialogue"]["step"] == "ask_number"
+
+
+@pytest.mark.parametrize("answer", ["no", "something else"])
+def test_choice_none_lists_topics(dbook, book, answer):
+    dlg = new(dbook, book)
+    steps(dlg, book, "i want to complain my item was broken")
+    assert turn(dlg, book, answer)["dialogue"]["step"] == "fallback_choices"
+
+
+def test_keyword_intent_longest_phrase_wins(dbook):
+    assert dbook.keyword_intent("what is the cancellation fee") == "check_cancellation_fee"
+    assert dbook.keyword_intent("i want to cancel") == "cancel_order"
+    assert dbook.keyword_intent("hello there") is None
+
+
+def test_close_model_guesses_offer_two(dbook, book):
+    dlg = new(dbook, book)
+    r = {"fallback": "low_confidence", "text_norm": "something about my stuff",
+         "top3": [{"intent": "place_order", "confidence": 0.5}, {"intent": "change_order", "confidence": 0.4}]}
+    assert dlg._guesses(r, "something about my stuff") == ["place_order", "change_order"]
 

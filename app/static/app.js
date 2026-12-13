@@ -64,7 +64,9 @@
     confirm_heard_address: "Say yes, or type the correct address below",
     offer_action: "Say yes or no",
     agent_offer: "Say yes or no, or use the buttons",
-    clarify: "Say yes or no",
+    clarify: "Say which one, or use the buttons",
+    clarify_conflict: "Say which one, or use the buttons",
+    clarify_retry: "Say which one, or use the buttons",
     fallback_offer_agent: "Say yes or no, or use the buttons",
     ask_email: "Type your email address below",
     email_retry: "Type your email address below",
@@ -716,7 +718,7 @@
       else closeAgentCard(card, "back");
     }
     if (active) closeInputCards();  // only the newest reply's typing box stays open
-    if (r.input) extras.push(renderInputCard(r.input.kind, active, r.input.value));
+    if (r.input) extras.push(renderInputCard(r.input, active));
     extras.forEach((x) => botEl.appendChild(x));
     if (active) {
       const step = r.dialogue && r.dialogue.step;
@@ -742,8 +744,8 @@
     });
   }
 
-  function renderInputCard(kind, active, value) {
-    if (kind === "agent") return renderAgentChoice(active);
+  function renderInputCard({ kind, value, options }, active) {
+    if (kind === "choice") return renderChoice(options || [], active);
     const k = INPUT_KINDS[kind] || INPUT_KINDS.order_number;
     const card = el("form", "input-card");
     const label = el("label", "ic-label", k.label);
@@ -774,10 +776,10 @@
     return card;
   }
 
-  // Agent offer: answer with a button instead of saying yes or no
-  function renderAgentChoice(active) {
+  // Answer buttons (agent offer, "Do you want to ...?"): the server sends label + value, the value goes back as typed
+  function renderChoice(options, active) {
     const card = el("div", "input-card choice-card");
-    for (const [label, value] of [["Connect to an agent", "yes"], ["No thanks", "no"]]) {
+    for (const { label, value } of options) {
       const btn = el("button", "oc-btn", label);
       btn.type = "button";
       btn.disabled = !active;
