@@ -731,6 +731,8 @@ body.is-resizing .resizer::after {
   color: var(--user);
 }
 .oc-status[data-status="delivered"] { border-color: #1f5a40; background: #0f2a1f; color: var(--ok); }
+.oc-status[data-status="cancelled"] { border-color: #5a1f2a; background: #2a0f14; color: var(--err); }
+.order-card.is-cancelled .oc-bar span { background: var(--err); opacity: 0.5; }
 .oc-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .oc-bar span { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .oc-steps {

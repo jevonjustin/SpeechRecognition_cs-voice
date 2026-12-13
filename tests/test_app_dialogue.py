@@ -8,7 +8,17 @@ from datetime import date
 
 import pytest
 
-from app.dialogue import ORDER_STEPS, Dialogue, DialogueBook, demo_order, find_number, only_number, spoken_number
+from app.dialogue import (
+    ORDER_STEPS,
+    Dialogue,
+    DialogueBook,
+    demo_order,
+    find_number,
+    only_number,
+    spell_digits,
+    spoken_number,
+    yes_no,
+)
 from app.replies import REPLIES_JSON, ReplyBook, ReplyConfigError, build_reply
 
 RAW = json.loads(REPLIES_JSON.read_text(encoding="utf-8"))
@@ -45,11 +55,23 @@ TABLE = {
     "five eight two zero one": ("change_order", 0.96),
     "my order number is four eight two one three": ("change_order", 0.99),
     "cancel my order 58201": ("cancel_order", 0.97),
+    "i want to change my order": ("change_order", 0.96),
+    "i want to change my shipping address": ("change_shipping_address", 0.95),
 }
+PHONE = RAW["dialogue"]["verify"]["demo_phone_last4"]
+
+
+def classify(tn):
+    """TABLE, plus "<cancel|change|refund> my order <nomor apa pun>" untuk uji per status pesanan."""
+    for prefix, intent in (("cancel my order", "cancel_order"), ("change my order", "change_order"),
+                           ("refund my order", "get_refund"), ("change the address of order", "change_shipping_address")):
+        if tn.startswith(prefix):
+            return clf({tn: (intent, 0.97)})(tn)
+    return clf(TABLE)(tn)
 
 
 def turn(dlg: Dialogue, book: ReplyBook, text: str) -> dict:
-    return dlg.respond(text, build_reply(text, clf(TABLE), book, threshold=0.8))
+    return dlg.respond(text, build_reply(text, classify, book, threshold=0.8))
 
 
 def new(dbook, book) -> Dialogue:
@@ -92,28 +114,72 @@ def test_demo_orders_cover_every_status():
     assert seen == set(ORDER_STEPS)
 
 
-# ------------------------------------------------------------------ alur
-def test_ask_then_answer_with_spoken_number(dbook, book):
+# ------------------------------------------------------------------ alur nomor -> baca ulang -> verifikasi
+def _num_with_status(status: str) -> str:
+    return next(str(n) for n in range(10000, 10100) if demo_order(str(n), TODAY)["status"] == status)
+
+
+def steps(dlg: Dialogue, book: ReplyBook, *texts: str) -> list[dict]:
+    return [turn(dlg, book, t) for t in texts]
+
+
+def test_ask_readback_verify_then_status(dbook, book):
     dlg = new(dbook, book)
     r = turn(dlg, book, "Where is my order?")
     assert r["dialogue"]["step"] == "ask_number" and r["template_id"] == "dialogue.ask_number.reply"
     assert r["intent"] == "track_order" and r["confidence"] == 0.97 and r["classified"] is True
-    assert "?" in r["reply"] and dlg.pending == {"intent": "track_order", "tries": 0}
 
     r = turn(dlg, book, "five eight two zero one")
-    assert r["dialogue"]["step"] == "number_answer" and r["dialogue"]["for_intent"] == "track_order"
-    assert r["intent"] == "track_order" and r["classified"] is False and r["confidence"] is None
-    assert r["fallback"] is None and r["number"] == "58201" and r["order"]["number"] == "58201"
-    assert r["reply"].startswith("Order 58201 ") and r["order"]["date_text"] in r["reply"]
-    assert r["dialogue"]["base"]["template_id"] == "intents.change_order.reply"  # RoBERTa's own guess, kept for audit
-    assert dlg.pending is None
+    assert r["dialogue"]["step"] == "readback" and r["dialogue"]["via"] == "number_answer"
+    assert "five eight two zero one" in r["reply"] and "order" not in r  # belum ada data sebelum verifikasi
+    assert r["intent"] == "track_order" and r["classified"] is False
+    assert r["dialogue"]["base"]["template_id"] == "intents.change_order.reply"  # tebakan RoBERTa, untuk audit
+
+    r = turn(dlg, book, "yes")
+    assert r["dialogue"]["step"] == "verify" and "order" not in r
+    r = turn(dlg, book, "one two three four")
+    assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == "58201"
+    assert r["reply"].startswith("Order 58201 ") and dlg.pending is None and "58201" in dlg.verified
+
+
+def test_verified_number_skips_readback_and_verify(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "I want to track order 58201", "yes", PHONE)
+    r = turn(dlg, book, "I want to track order 58201")
+    assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == "58201"
+
+
+def test_readback_no_asks_number_again(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "five eight to one five one")
+    r = turn(dlg, book, "no")
+    assert r["dialogue"]["step"] == "readback_wrong" and dlg.pending["step"] == "number"
+    r = turn(dlg, book, "five eight two one five one")
+    assert r["dialogue"]["step"] == "readback" and "five eight two one five one" in r["reply"]
+
+
+def test_readback_correction_with_new_number(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "five eight two zero one")
+    r = turn(dlg, book, "no it's four eight two one three")
+    assert r["dialogue"]["step"] == "readback" and dlg.pending["number"] == "48213"
+
+
+def test_verify_wrong_three_times_hands_over(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "I want to track order 58201", "yes")
+    assert turn(dlg, book, "nine nine nine nine")["dialogue"]["step"] == "verify_retry"
+    assert turn(dlg, book, "eight eight eight eight")["dialogue"]["step"] == "verify_retry"
+    r = turn(dlg, book, "seven seven seven seven")
+    assert r["dialogue"]["step"] == "verify_locked" and r["handoff"] == {"demo": True}
+    assert dlg.pending is None and "58201" not in dlg.verified and "order" not in r
 
 
 def test_low_confidence_answer_with_number(dbook, book):
     dlg = new(dbook, book)
     turn(dlg, book, "Where is my order?")
     r = turn(dlg, book, "it is five eight two oh one I believe")
-    assert r["dialogue"]["step"] == "number_answer" and r["order"]["number"] == "58201"
+    assert r["dialogue"]["step"] == "readback" and dlg.pending["number"] == "58201"
     assert r["dialogue"]["base"]["fallback"] == "low_confidence"
 
 
@@ -125,7 +191,7 @@ def test_number_only_answer_wins_over_confident_other_intent(dbook, book, answer
     dlg = new(dbook, book)
     turn(dlg, book, "Where is my order?")
     r = turn(dlg, book, answer)
-    assert r["dialogue"]["step"] == "number_answer" and r["intent"] == "track_order" and r["order"]["number"] == want
+    assert r["dialogue"]["step"] == "readback" and r["intent"] == "track_order" and dlg.pending["number"] == want
     assert r["dialogue"]["base"]["intent"] == "change_order"
 
 
@@ -133,8 +199,8 @@ def test_other_request_with_number_switches_intent(dbook, book):
     dlg = new(dbook, book)
     turn(dlg, book, "Where is my order?")
     r = turn(dlg, book, "Cancel my order 58201")
-    assert r["intent"] == "cancel_order" and r["dialogue"]["step"] == "number_in_request"
-    assert r["template_id"] == "intents.cancel_order.reply_with_number" and "order" not in r and dlg.pending is None
+    assert r["intent"] == "cancel_order" and r["dialogue"]["step"] == "readback"
+    assert r["dialogue"]["via"] == "number_in_request" and dlg.pending["intent"] == "cancel_order"
 
 
 @pytest.mark.parametrize("text,want", [
@@ -145,17 +211,9 @@ def test_only_number(text, want):
     assert only_number(text) is want
 
 
-def test_number_in_first_request_skips_question(dbook, book):
+def test_invoice_after_verification_uses_reply_with_number(dbook, book):
     dlg = new(dbook, book)
-    r = turn(dlg, book, "Can you also check where my order five eight two zero one is?")
-    assert r["dialogue"]["step"] == "number_in_request" and r["order"]["number"] == "58201"
-    assert r["classified"] is True and r["confidence"] == 0.93 and dlg.pending is None
-
-
-def test_invoice_answer_uses_reply_with_number(dbook, book):
-    dlg = new(dbook, book)
-    turn(dlg, book, "I need a copy of my invoice")
-    r = turn(dlg, book, "it is 4 8 2 1 3")
+    *_, r = steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes", PHONE)
     assert r["template_id"] == "intents.get_invoice.reply_with_number" and "48213" in r["reply"]
     assert "order" not in r
 
@@ -171,20 +229,18 @@ def test_retry_then_give_up(dbook, book):
 
 
 def test_repeated_request_without_number_gets_general_answer(dbook, book):
-    # bug laporan pengguna: permintaan yang diulang dibalas "Sorry, I didn't catch an order number"
     dlg = new(dbook, book)
     assert turn(dlg, book, "I need a copy of my invoice")["dialogue"]["step"] == "ask_number"
     r = turn(dlg, book, "I need a copy of my invoice.")
     assert r["dialogue"]["step"] == "number_skipped" and r["template_id"] == "intents.get_invoice.reply"
-    assert r["intent"] == "get_invoice" and r["classified"] is True and r["confidence"] == 0.95
-    assert dlg.pending is None
+    assert r["intent"] == "get_invoice" and r["classified"] is True and dlg.pending is None
 
 
 def test_new_request_cancels_question(dbook, book):
     dlg = new(dbook, book)
     turn(dlg, book, "Where is my order?")
-    r = turn(dlg, book, "I want a refund")
-    assert r["intent"] == "get_refund" and r["dialogue"] is None and dlg.pending is None
+    r = turn(dlg, book, "I need a copy of my invoice")
+    assert r["intent"] == "get_invoice" and dlg.pending == {"step": "number", "intent": "get_invoice", "tries": 0}
 
 
 def test_goodbye_ends_session_and_clears_question(dbook, book):
@@ -199,6 +255,87 @@ def test_human_agent_is_simulated(dbook, book):
     r = turn(new(dbook, book), book, "I want to talk to a human agent")
     assert r["handoff"] == {"demo": True} and r["template_id"] == "dialogue.human_agent.reply"
     assert "demo" in r["reply"].lower()
+
+
+# ------------------------------------------------------------------ aksi pesanan (order_actions)
+ACTION_PREFIX = {"cancel_order": "cancel my order", "change_order": "change my order", "get_refund": "refund my order",
+                 "change_shipping_address": "change the address of order"}
+
+
+def _to_confirm(dbook, book, intent: str, status: str):
+    dlg = new(dbook, book)
+    num = _num_with_status(status)
+    *_, r = steps(dlg, book, f"{ACTION_PREFIX[intent]} {num}", "yes", PHONE)
+    return dlg, r, num
+
+
+@pytest.mark.parametrize("intent", sorted(ACTION_PREFIX))
+@pytest.mark.parametrize("status", ORDER_STEPS)
+def test_action_checks_status_before_confirming(dbook, book, intent, status):
+    dlg, r, _num = _to_confirm(dbook, book, intent, status)
+    allowed = status in RAW["dialogue"]["order_actions"][intent]["allowed"]
+    assert r["intent"] == intent and r["order"]["status"] == status
+    if allowed:
+        assert r["dialogue"]["step"] == "confirm_action" and "yes or no" in r["reply"]
+        assert dlg.pending["step"] == "confirm"
+    else:
+        assert r["dialogue"]["step"] == "action_not_allowed" and dlg.pending is None
+        assert r["template_id"] == f"dialogue.order_actions.{intent}.not_allowed.{status}"
+
+
+@pytest.mark.parametrize("answer,step", [("Yes", "action_done"), ("yes please do it", "action_done"),
+                                         ("No, keep it", "action_kept"), ("yes no wait", "action_kept")])
+def test_only_clear_yes_runs_the_action(dbook, book, answer, step):
+    dlg, _r, num = _to_confirm(dbook, book, "cancel_order", "ordered")
+    r = turn(dlg, book, answer)
+    assert r["dialogue"]["step"] == step and dlg.pending is None and r["number"] == num
+    assert (r.get("order", {}).get("status") == "cancelled") == (step == "action_done")
+
+
+def test_unclear_confirmation_asks_once_then_keeps(dbook, book):
+    dlg, _r, _n = _to_confirm(dbook, book, "change_shipping_address", "packed")
+    assert turn(dlg, book, "hmm what")["dialogue"]["step"] == "confirm_action_retry"
+    assert turn(dlg, book, "hmm what")["dialogue"]["step"] == "action_kept"
+
+
+def test_confirmation_dropped_by_other_request(dbook, book):
+    dlg, _r, _n = _to_confirm(dbook, book, "cancel_order", "ordered")
+    r = turn(dlg, book, "I need a copy of my invoice")
+    assert r["intent"] == "get_invoice" and dlg.pending["intent"] == "get_invoice"
+
+
+# ------------------------------------------------------------------ gagal paham bertahap
+def test_misunderstanding_escalates_to_choices_then_agent(dbook, book):
+    dlg = new(dbook, book)
+    r1, r2, r3 = steps(dlg, book, "blah blah", "something else", "still nothing")
+    assert r1["fallback"] == "low_confidence" and r1["dialogue"] is None
+    assert r2["dialogue"]["step"] == "fallback_choices" and "order" in r2["reply"]
+    assert r3["dialogue"]["step"] == "fallback_handoff" and r3["handoff"] == {"demo": True}
+    assert turn(dlg, book, "blah")["dialogue"] is None  # hitungan mulai dari nol lagi
+
+
+def test_understood_turn_resets_misunderstanding_count(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "blah blah", "I want to talk to a human agent")
+    assert turn(dlg, book, "blah")["dialogue"] is None
+
+
+# ------------------------------------------------------------------ helper
+@pytest.mark.parametrize("text,want", [("five eight to one five one", "582151"), ("five eight too one", "5821"),
+                                       ("one for two three", "1423"), ("I want to track my order", None),
+                                       ("five to", None)])
+def test_number_homophones_only_between_digits(text, want):
+    assert spoken_number(text) == want
+
+
+@pytest.mark.parametrize("text,want", [("yes", "yes"), ("Yeah, that's right", "yes"), ("no", "no"),
+                                       ("that's not right", "no"), ("yes no wait", "no"), ("hmm", None)])
+def test_yes_no(text, want):
+    assert yes_no(text) == want
+
+
+def test_spell_digits():
+    assert spell_digits("58201") == "five eight two zero one"
 
 
 def test_without_dialogue_section_feature_is_off(book, tmp_path):
@@ -224,6 +361,12 @@ def broken(mutate) -> dict:
     (lambda d: d["order_status"]["replies"].pop("packed"), "kunci"),
     (lambda d: d["ask_number"].update(max_retries=9), "max_retries"),
     (lambda d: d.update(extra={}), "tidak dikenal"),
+    (lambda d: d["readback"].update(ask="Is that right?"), "placeholder"),
+    (lambda d: d["verify"].update(demo_phone_last4="12"), "demo_phone_last4"),
+    (lambda d: d["order_actions"]["cancel_order"]["not_allowed"].pop("shipped"), "not_allowed"),
+    (lambda d: d["order_actions"]["cancel_order"].update(allowed=["lost"]), "allowed"),
+    (lambda d: d["order_actions"].update(not_an_intent={}), "tidak dikenal"),
+    (lambda d: d.pop("fallback"), "fallback"),
 ])
 def test_invalid_dialogue_section_is_rejected(book, mutate, needle):
     with pytest.raises(ReplyConfigError, match=needle):

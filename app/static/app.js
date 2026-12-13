@@ -47,10 +47,23 @@
   let heardVoice = false;
   let greetingShown = false;
   // Demo dialogue (server: app/dialogue.py)
+  // Stage hint per dialogue step while Kiko waits for an answer
+  const STEP_HINTS = {
+    ask_number: "Say your order number digit by digit",
+    ask_number_retry: "Say your order number digit by digit",
+    readback_wrong: "Say your order number digit by digit",
+    readback: "Say yes or no",
+    readback_retry: "Say yes or no",
+    verify: "Say the last four digits of your phone number",
+    verify_retry: "Say the last four digits of your phone number",
+    confirm_action: "Say yes or no",
+    confirm_action_retry: "Say yes or no",
+  };
   let curSession = null;            // session index from the latest status event
   let endReason = null;             // why the last session ended: user | goodbye | idle | muted | no_audio | ...
   let agentWait = null;             // { key, card } while the simulated "Connecting to an agent" is showing
-  let askNumberKey = null;          // turn whose reply asked for the order number (stage hint until answered)
+  let askKey = null;                // turn whose reply asked the user something (stage hint until answered)
+  let askHint = "";                 // that stage hint: what Kiko is waiting for (see STEP_HINTS)
   let lastFinalOrd = -1;            // order of the newest final turn: older replies must not change the stage
   const turnOrd = (session, turn) => Number(session) * 100000 + Number(turn);
 
@@ -254,7 +267,7 @@
         setOrbAndAura("listening", "listening");
         swapTitle("Listening");
         subEl.textContent = transcribingTurns.size > 0 ? "Transcribing…"
-          : (askNumberKey ? "Say your order number digit by digit" : "Go ahead, I'm all ears");
+          : (askKey ? askHint : "Go ahead, I'm all ears");
         indEl.dataset.kind = "listening";
         if (!recoveryTimer) showAlert(null);
         break;
@@ -488,6 +501,12 @@
       steps.appendChild(li);
     });
 
+    if (o.status === "cancelled") {
+      // order_actions.cancel_order card_status: no ETA and no tracking link for a cancelled demo order
+      card.classList.add("is-cancelled");
+      card.append(head, bar, steps, el("div", "oc-eta", "Cancelled · Demo only, nothing was really cancelled"));
+      return card;
+    }
     const eta = el("div", "oc-eta", `${o.status === "delivered" ? "Delivered" : "Arrives"} ${o.date_text}`);
     const btn = el("button", "oc-btn", "Send tracking link");
     btn.type = "button";
@@ -555,7 +574,7 @@
     if (L.final_s !== undefined) dd(t, "fin").textContent = fmtSec(L.final_s);
     // The user said something new: the order-number hint and the simulated agent wait are over
     lastFinalOrd = Math.max(lastFinalOrd, turnOrd(e.session, e.turn));
-    if (e.text && askNumberKey && askNumberKey !== t.key) askNumberKey = null;
+    if (e.text && askKey && askKey !== t.key) askKey = null;
     if (e.text && agentWait && agentWait.key !== t.key) endAgentWait("back");
     scrollLogBottom();
     renderStage();
@@ -648,7 +667,8 @@
     t.extras.forEach((x) => botEl.appendChild(x));
     if (newest) {
       const step = r.dialogue && r.dialogue.step;
-      askNumberKey = live && (step === "ask_number" || step === "ask_number_retry") ? t.key : null;
+      askHint = STEP_HINTS[step] || "";
+      askKey = live && askHint ? t.key : null;
     }
 
     scrollLogBottom();
@@ -661,7 +681,7 @@
     transcribingTurns.clear();
     greetingShown = false;
     agentWait = null;
-    askNumberKey = null;
+    askKey = null;
     if (backendState === "stopped" && !quitting) hadSession = false;
     Array.from(logEl.children).forEach((child) => {
       if (child.id !== "log-empty") child.remove();
@@ -721,7 +741,7 @@
         muted = false;
       }
       endAgentWait("back");
-      askNumberKey = null;
+      askKey = null;
       if (st === "stopped" && (prev === "listening" || prev === "finalizing") && sessionStartMs) {
         const why = endReason === "idle" ? " · no speech" : "";
         appendLogNote(`Conversation ended · ${formatDuration(Date.now() - sessionStartMs)}${why}`);

@@ -134,12 +134,24 @@
     }
   },
   "dialogue": {
-    "_about": "Percakapan lanjutan DEMO (app/dialogue.py), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. ask_number: intent ini tanpa nomor -> Kiko bertanya nomor pesanan, giliran berikutnya yang memuat nomor dijawab untuk intent itu (tanya ulang max_retries kali). order_status: track_order dengan nomor -> status pesanan DEMO (bukan data nyata, UI memberi label Demo data); {number} dan {date} wajib. human_agent: simulasi menghubungkan ke agen; tidak ada agen, jadi teksnya harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
+    "_about": "Percakapan lanjutan DEMO (app/dialogue.py), hanya di aplikasi live; --no-dialogue mematikannya dan mode teks/evaluasi tidak memakainya. Intent pesanan: ask_number (tanya nomor) -> readback (baca ulang per digit, {digits}) -> verify (empat digit terakhir HP; DEMO: demo_phone_last4) -> order_status (status pesanan DEMO, {number} dan {date} wajib) atau order_actions (cek status: allowed, selain itu not_allowed; lalu konfirmasi yes/no) atau reply_with_number. human_agent dan fallback.handoff: simulasi agen, teks harus menyebut demo. Tanpa angka di template (contoh nomor ditulis dengan kata).",
     "ask_number": {
-      "intents": ["track_order", "cancel_order", "get_invoice"],
+      "intents": ["track_order", "get_invoice", "cancel_order", "change_order", "change_shipping_address", "get_refund"],
       "reply": "Sure. Could you tell me your order number? Please say it digit by digit, like five eight two zero one.",
       "retry": "Sorry, I didn't catch an order number. Please say it digit by digit, like five eight two zero one.",
       "max_retries": 1
+    },
+    "readback": {
+      "ask": "I heard {digits}. Is that right?",
+      "retry": "Sorry, I just need a yes or no. Is your order number {digits}?",
+      "wrong": "Sorry about that. Please say your order number again, digit by digit."
+    },
+    "verify": {
+      "ask": "Thanks. For your security, please tell me the last four digits of the phone number on this order.",
+      "wrong": "Sorry, that doesn't match our records. Please say the last four digits of your phone number again.",
+      "locked": "I couldn't verify this order, so I'll connect you to a human agent who can help. This is a demo, so no one will join.",
+      "demo_phone_last4": "1234",
+      "max_tries": 3
     },
     "order_status": {
       "intents": ["track_order"],
@@ -150,9 +162,63 @@
         "delivered": "Order {number} was delivered on {date}."
       }
     },
+    "order_actions": {
+      "_about": "Aksi yang mengubah pesanan. allowed = status yang boleh; not_allowed = penjelasan + alternatif per status lain. confirm meringkas lalu meminta yes/no; hanya yes yang menjalankan (done), no atau tetap tidak jelas -> kept. card_status (opsional) = status kartu pesanan setelah done. Semua DEMO: tidak ada yang benar-benar berubah.",
+      "cancel_order": {
+        "allowed": ["ordered", "packed"],
+        "card_status": "cancelled",
+        "confirm": "I found order {number}, your {item}. It hasn't shipped yet, so I can still cancel it. Are you sure you want to cancel this order? Please say yes or no.",
+        "confirm_retry": "Sorry, I just need a yes or no. Do you want me to cancel order {number}?",
+        "done": "Done. Order {number} has been cancelled, and your refund will go back to your original payment method. This is a demo, so nothing was really cancelled.",
+        "kept": "Okay, I won't cancel it. Order {number} is still active. Is there anything else I can help with?",
+        "not_allowed": {
+          "shipped": "Sorry, order {number} has already shipped, so it can't be cancelled anymore. It should arrive on {date}, and after that you can request a return.",
+          "delivered": "Sorry, order {number} has already been delivered, so it can't be cancelled. You can request a return from My Orders instead."
+        }
+      },
+      "change_order": {
+        "allowed": ["ordered"],
+        "confirm": "Order {number}, your {item}, hasn't been packed yet, so it can still be changed. Should I send a link to edit the items to the email on your account? Please say yes or no.",
+        "confirm_retry": "Sorry, I just need a yes or no. Should I send the edit link for order {number}?",
+        "done": "Done. I've sent the edit link for order {number} to the email on your account. This is a demo, so no email was sent.",
+        "kept": "Okay, I won't send anything. Order {number} stays as it is. Is there anything else I can help with?",
+        "not_allowed": {
+          "packed": "Sorry, order {number} is already packed, so the items can't be changed. You can cancel it and place a new order instead.",
+          "shipped": "Sorry, order {number} has already shipped, so it can't be changed. It should arrive on {date}.",
+          "delivered": "Sorry, order {number} has already been delivered, so it can't be changed. You can request a return from My Orders."
+        }
+      },
+      "change_shipping_address": {
+        "allowed": ["ordered", "packed"],
+        "confirm": "Order {number}, your {item}, hasn't shipped yet, so I can still change where it goes. Should I send it to the other saved address on your account instead? Please say yes or no.",
+        "confirm_retry": "Sorry, I just need a yes or no. Should I change the address for order {number}?",
+        "done": "Done. Order {number} will now go to your other saved address. This is a demo, so nothing was really changed.",
+        "kept": "Okay, the address for order {number} stays the same. Is there anything else I can help with?",
+        "not_allowed": {
+          "shipped": "Sorry, order {number} has already shipped, so the address can't be changed anymore. It should arrive on {date}.",
+          "delivered": "Sorry, order {number} has already been delivered, so the address can't be changed."
+        }
+      },
+      "get_refund": {
+        "allowed": ["delivered"],
+        "confirm": "Order {number}, your {item}, was delivered on {date}. Do you want me to open a refund request for it? Please say yes or no.",
+        "confirm_retry": "Sorry, I just need a yes or no. Should I open a refund request for order {number}?",
+        "done": "Done. A refund request for order {number} has been opened, and you'll get an email with the return steps. This is a demo, so no request was really made.",
+        "kept": "Okay, I won't open a refund request for order {number}. Is there anything else I can help with?",
+        "not_allowed": {
+          "ordered": "Order {number} hasn't shipped yet, so there's nothing to refund. If you don't want it anymore, you can ask me to cancel it instead.",
+          "packed": "Order {number} hasn't shipped yet, so there's nothing to refund. If you don't want it anymore, you can ask me to cancel it instead.",
+          "shipped": "Order {number} is still on its way and should arrive on {date}. You can request a refund once it has been delivered."
+        }
+      }
+    },
     "human_agent": {
       "intents": ["contact_human_agent"],
       "reply": "Of course. In a real store I would connect you to a customer service agent now. This is a demo, so no one will join."
+    },
+    "fallback": {
+      "choices": "Sorry, I'm still not sure what you need. Is it about an order, a refund, an invoice, or your account?",
+      "handoff": "I'm having trouble understanding, so let me connect you to a human agent who can help. This is a demo, so no one will join."
     }
   }
 }

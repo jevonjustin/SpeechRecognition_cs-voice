@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 
 # kata angka boleh berulang (nomor pesanan diucapkan per digit: "one one one two")
 _NUMBER_WORDS = {"zero", "oh", "o", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
@@ -16,7 +17,7 @@ def is_hallucination(text: str, max_run: int = 3, min_words: int = 6, min_unique
         return False
     # 1) kata yang sama lebih dari max_run kali berturut-turut: "no no no no"
     run = 1
-    for prev, cur in zip(words, words[1:]):
+    for prev, cur in pairwise(words):
         run = run + 1 if cur == prev else 1
         if run > max_run:
             return True

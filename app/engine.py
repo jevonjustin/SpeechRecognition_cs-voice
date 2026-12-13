@@ -37,8 +37,8 @@ import numpy as np
 
 from streaming_client import CLIENT_OPTIONS, TurnSession
 
-from .textfilter import clean_asr_text
 from .audio import SAMPLE_RATE, BrowserSource, MicSource, SourceError, WavSource
+from .textfilter import clean_asr_text
 
 STATES = ("loading", "ready", "listening", "finalizing", "stopped", "error")
 BUSY_MESSAGE = "The assistant is in use, please try again in a few minutes"

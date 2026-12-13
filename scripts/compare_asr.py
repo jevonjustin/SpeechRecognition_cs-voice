@@ -23,8 +23,8 @@ VARIANTS = [
     ("float32 (konversi ulang)", K2 / "ct2_model_f32", "float32"),
     ("baseline int8", K2 / "ct2_baseline", "int8"),
 ]
-DECODE = dict(language="en", task="transcribe", beam_size=3, temperature=0.0, condition_on_previous_text=False,
-              vad_filter=False, without_timestamps=True)
+DECODE = {"language": "en", "task": "transcribe", "beam_size": 3, "temperature": 0.0,
+          "condition_on_previous_text": False, "vad_filter": False, "without_timestamps": True}
 
 
 def norm(s: str) -> str:
