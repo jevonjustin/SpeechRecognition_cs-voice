@@ -337,7 +337,7 @@
       "no_label": "No thanks"
     },
     "clarify": {
-      "_about": "Model ragu (di bawah ambang): Kiko bertanya dulu, dengan tombol. Tebakan dari kata kunci (lapisan aturan cadangan, frasa terpanjang menang) dan/atau tebakan model >= min_confidence; dua tebakan -> ask_two. conflicts: model YAKIN tapi kalimat memuat words (dan tidak memuat unless) -> tanya alternative atau intent model. Jawaban: nama pilihan, the first/second one, yes (satu pilihan), no/something else -> pilihan topik. what = frasa per intent (juga label tombol). Frasa keywords ditulis dalam bentuk text_norm (huruf kecil, tanpa tanda baca).",
+      "_about": "Model ragu (di bawah ambang): Kiko bertanya dulu, dengan tombol. Tebakan dari kata kunci (lapisan aturan cadangan, frasa terpanjang menang) dan/atau tebakan model >= min_confidence; dua tebakan -> ask_two. conflicts: model YAKIN tapi kalimat memuat words (dan tidak memuat unless) -> tanya alternative atau intent model. Jawaban: nama pilihan, the first/second one, yes (satu pilihan), no/something else -> pilihan topik. what = frasa per intent (juga label tombol). Kata kunci satu kata (>= 4 huruf) juga cocok dengan turunannya (track ~ tracking). Frasa keywords ditulis dalam bentuk text_norm (huruf kecil, tanpa tanda baca).",
       "ask": "Sorry, I'm not completely sure. Do you want to {what}?",
       "min_confidence": 0.45,
       "what": {
@@ -532,7 +532,8 @@
           "account details",
           "profile",
           "change my name",
-          "phone number"
+          "phone number",
+          "e mail"
         ],
         "recover_password": [
           "password",
@@ -571,7 +572,8 @@
             "password",
             "username",
             "name",
-            "phone"
+            "phone",
+            "mail"
           ],
           "alternative": "edit_account"
         },

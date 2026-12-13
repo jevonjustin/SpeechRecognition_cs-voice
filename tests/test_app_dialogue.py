@@ -55,6 +55,7 @@ TABLE = {
     "i want to complain my item was broken": ("payment_issue", 0.33),  # uji E2E: tebakan model salah
     "how about i change my email address": ("change_shipping_address", 1.0),  # uji E2E: kata "address"
     "can i check another order": ("change_order", 0.99),  # uji E2E: "check" -> change_order
+    "how about i change my e mail address": ("change_shipping_address", 1.0),  # uji E2E: ASR "e mail"
     "i need a copy of my invoice": ("get_invoice", 0.95),
     "i want to talk to a human agent": ("contact_human_agent", 0.99),
     "i want to track order 58201": ("track_order", 0.98),
@@ -587,6 +588,12 @@ def test_payment_issue_answers_then_offers_agent(dbook, book):
     assert turn(dlg, book, "yes please")["handoff"] == {"demo": True}
 
 
+def test_this_one_is_not_a_digit():
+    assert spoken_number("not this one, nine eight seven six five") == "98765"
+    assert spoken_number("the other one is one two three four five") == "12345"
+    assert spoken_number("one two three four") == "1234"
+
+
 def test_plural_digit_words_from_asr():
     assert spoken_number("invoice for order one two three four fives") == "12345"
     assert spoken_number("one two six sixes") == "1266"
@@ -676,4 +683,32 @@ def test_close_model_guesses_offer_two(dbook, book):
     r = {"fallback": "low_confidence", "text_norm": "something about my stuff",
          "top3": [{"intent": "place_order", "confidence": 0.5}, {"intent": "change_order", "confidence": 0.4}]}
     assert dlg._guesses(r, "something about my stuff") == ["place_order", "change_order"]
+
+
+def test_conflict_is_checked_in_the_middle_of_a_step(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?")
+    r = turn(dlg, book, "how about i change my e mail address")
+    assert r["dialogue"]["step"] == "clarify_conflict" and dlg.pending["step"] == "clarify"
+
+
+def test_choice_answer_matches_word_forms(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "can i check another order")
+    assert turn(dlg, book, "tracking over")["intent"] == "track_order"  # ASR: "track an order"
+
+
+def test_yes_to_two_choices_takes_the_first(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "i want to complain my item was broken")
+    assert turn(dlg, book, "yes")["intent"] == "complaint"
+
+
+def test_other_number_at_confirm_switches_order(dbook, book):
+    dlg, num = _tracked(dbook, book)
+    steps(dlg, book, "refund my order")  # belum dikirim: Kiko menawarkan cancel untuk pesanan yang sedang dibahas
+    other = _num_with_status("delivered")
+    r = turn(dlg, book, f"not this one, {spell_digits(other)}")
+    assert r["dialogue"]["step"] == "readback" and r["intent"] == "get_refund" and dlg.pending["number"] == other
+    assert dlg.current == num  # belum ada yang dibatalkan
 

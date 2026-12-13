@@ -69,6 +69,9 @@ _DIGIT_WORDS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", 
                 "seven": "7", "eight": "8", "nine": "9"}
 _ZERO_LETTERS = ("oh", "o")  # "five eight two oh one": nol hanya bila di tengah deretan digit
 _REPEAT_WORDS = {"double": 2, "triple": 3}
+# "this one", "the other one": kata ganti, bukan angka satu (hanya di awal deretan)
+_ONE_PRONOUN_BEFORE = frozenset({"this", "that", "which", "the", "another", "other", "no", "any", "each", "first",
+                                 "second", "last", "new", "right", "wrong", "same", "different"})
 # homofon angka yang sering ditulis Whisper ("five eight to one five one"). HANYA dihitung bila diapit angka
 # (sudah ada digit sebelumnya DAN token berikutnya angka), jadi "I want to track" tetap bukan angka.
 _HOMOPHONES = {"to": "2", "too": "2", "for": "4", "ate": "8"}
@@ -103,6 +106,8 @@ def spoken_number(text: str, min_digits: int = NUMBER_MIN_DIGITS) -> str | None:
             continue
         if tok.isdigit():
             d = tok
+        elif tok == "one" and not run and i and toks[i - 1] in _ONE_PRONOUN_BEFORE:
+            d = None
         elif tok in _DIGIT_WORDS:
             d = _DIGIT_WORDS[tok]
         elif tok in _ZERO_LETTERS and run:
@@ -263,11 +268,12 @@ class DialogueBook:
     def keyword_intent(self, tn: str, among=None) -> str | None:
         """Intent dari kata kunci terpanjang yang ada di text_norm (frasa utuh). Seri antar intent -> None."""
         best, best_len = [], 0
-        padded = f" {tn} "
+        padded, words = f" {tn} ", tn.split()
         for intent, phrases in self.keywords.items():
             if among is not None and intent not in among:
                 continue
-            n = max((len(ph.split()) for ph in phrases if f" {ph} " in padded), default=0)
+            n = max((len(ph.split()) for ph in phrases
+                     if (" " in ph and f" {ph} " in padded) or (" " not in ph and _word_hit(words, ph))), default=0)
             if n > best_len:
                 best, best_len = [intent], n
             elif n and n == best_len:
@@ -277,9 +283,10 @@ class DialogueBook:
     def conflict(self, intent: str, tn: str) -> str | None:
         """Intent pengganti bila model yakin tapi kalimatnya memuat kata yang bertentangan ("change my EMAIL
         address" bukan alamat kirim). None bila tidak ada."""
-        words = set(tn.split())
+        words = tn.split()
         for c in self.conflicts:
-            if c["intent"] == intent and words & set(c["words"]) and not words & set(c.get("unless", [])):
+            if (c["intent"] == intent and any(_word_hit(words, w) for w in c["words"])
+                    and not any(_word_hit(words, w) for w in c.get("unless", []))):
                 return c["alternative"]
         return None
 
@@ -476,6 +483,12 @@ class DialogueBook:
         return p
 
 
+def _word_hit(words: list[str], kw: str) -> bool:
+    """Kata kunci satu kata cocok juga dengan bentuk turunannya ("track" ~ "tracking", "refund" ~ "refunds");
+    kata kunci pendek (< 4 huruf) harus sama persis."""
+    return any(w == kw or (len(kw) >= 4 and w.startswith(kw)) for w in words)
+
+
 def spell_digits(number: str) -> str:
     """"58201" -> "five eight two zero one" (dibacakan ulang per digit, jelas juga untuk TTS)."""
     words = {v: k for k, v in _DIGIT_WORDS.items()}
@@ -509,6 +522,11 @@ class Dialogue:
             return r
         num = find_number(text)
         confident = bool(r.get("classified")) and r.get("fallback") is None
+        alt = self.book.conflict(r["intent"], r.get("text_norm") or text_norm(text)) if confident else None
+        if alt and (self.pending is None or self.pending["step"] != "clarify"):
+            # model yakin, tapi kata di kalimat bertentangan ("change my EMAIL address"): tanya dua pilihan, juga
+            # di tengah langkah lain (kalimat seperti ini selalu permintaan baru)
+            return self._ask_choice(r, text, [alt, r["intent"]], "clarify_conflict")
         if self.pending is not None:
             handler = {"number": self._on_number, "readback": self._on_readback, "verify": self._on_verify,
                        "address": self._on_address, "confirm": self._on_confirm, "email": self._on_email,
@@ -555,8 +573,7 @@ class Dialogue:
         return self._verify_or_continue(r, p["intent"], num)
 
     # ------------------------------------------------------------------ giliran tanpa langkah yang ditunggu
-    def _fresh(self, r: dict, text: str, num: str | None, confident: bool, checked: bool = False) -> dict:
-        """checked: intent sudah dipilih user lewat clarify, jadi tidak ditanya ulang (conflict)."""
+    def _fresh(self, r: dict, text: str, num: str | None, confident: bool) -> dict:
         self.heard_address = None
         if r.get("fallback") in ("low_confidence", "empty_input"):
             return self._miss(r, text)
@@ -564,9 +581,6 @@ class Dialogue:
         if not confident:
             return r
         intent = r["intent"]
-        alt = None if checked else self.book.conflict(intent, r.get("text_norm") or text_norm(text))
-        if alt:  # model yakin, tapi kata di kalimat bertentangan: tanya dua pilihan
-            return self._ask_choice(r, text, [alt, intent], "clarify_conflict")
         if "ask_address" in self.book.actions.get(intent, {}):
             self.heard_address = spoken_address(text)  # belum dibacakan: status pesanan dicek dulu
         if intent in self.book.agent_intents:
@@ -680,6 +694,8 @@ class Dialogue:
     def _on_confirm(self, r, text, num, confident):
         p = self.pending
         a, n = self.book.actions[p["intent"]], p["number"]
+        if num is not None and num != n:  # "not this one, nine eight seven six five": pesanan lain
+            return self._readback(r, p.get("origin", p["intent"]), num, "number_corrected")
         ans = yes_no(text)
         if ans is None and confident and r.get("intent") != p["intent"]:
             return None  # permintaan lain: pesanan tidak diubah
@@ -773,8 +789,8 @@ class Dialogue:
                 or (r["intent"] if confident and r.get("intent") in opts else None)
                 or (opts[0] if words & _FIRST else opts[-1] if words & _SECOND and len(opts) > 1 else None))
         ans = yes_no(text)
-        if pick is None and ans == "yes" and len(opts) == 1:
-            pick = opts[0]
+        if pick is None and ans == "yes":
+            pick = opts[0]  # "yes" = pilihan yang disebut pertama (tebakan terkuat)
         if pick is not None:
             return self._clarified(r, pick)
         if ans == "no" or "else" in words:
@@ -802,7 +818,7 @@ class Dialogue:
         entry = self.replies.intents[choice]
         r.update(intent=choice, confidence=None, top3=None, classified=False, fallback=None, smalltalk=None,
                  reply=entry["reply"], template_id=f"intents.{choice}.reply", text_norm=text_norm(p["text"]))
-        out = self._fresh(r, p["text"], find_number(p["text"]), True, checked=True)
+        out = self._fresh(r, p["text"], find_number(p["text"]), True)
         if out["dialogue"] is None:
             out["dialogue"] = {"step": "clarified", "for_intent": choice, "base": _base(out)}
         return out
@@ -847,8 +863,8 @@ class Dialogue:
                 reply = a["not_allowed"][st].format(number=num, date=order["date_text"])
                 target = a.get("offer", {}).get(st)
                 if target:  # tawarkan aksi lain yang masih bisa (mis. refund belum dikirim -> cancel); yes = jalan
-                    self.pending = {"step": "confirm", "intent": target, "number": num, "order": order, "tries": 0,
-                                    "address": None, "heard": False}
+                    self.pending = {"step": "confirm", "intent": target, "origin": intent, "number": num, "order": order,
+                                    "tries": 0, "address": None, "heard": False}
                     return self._say(r, target, reply, f"dialogue.order_actions.{intent}.not_allowed.{st}",
                                      "offer_action", number=num)
                 return self._say(r, intent, reply, f"dialogue.order_actions.{intent}.not_allowed.{st}",
