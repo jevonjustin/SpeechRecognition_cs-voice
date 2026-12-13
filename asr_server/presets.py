@@ -32,14 +32,16 @@ PRESETS: dict[str, dict] = {
                        "compression_ratio_threshold": 2.4, "log_prob_threshold": -1.0,
                        "condition_on_previous_text": False},
     # Kiko live app: guard_ngram + kosakata domain + VAD/ambang lebih ketat. TIDAK dipakai evaluasi WER.
+    # no_repeat_ngram_size 8 (bukan 4 seperti guard_ngram): 4 memotong angka berulang, "two two two two two" hanya
+    # keluar empat kali. Loop halusinasi yang lebih pendek ditangani app/textfilter.py.
     "kiko_app": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False,
-                 "no_repeat_ngram_size": 4,
+                 "no_repeat_ngram_size": 8,
                  "initial_prompt": CS_PROMPT,
                  "vad_parameters": KIKO_VAD,
                  "no_speech_threshold": 0.5, "log_prob_threshold": -1.0},
     # Varian untuk dibandingkan: hotwords alih-alih initial_prompt
     "kiko_hotwords": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False,
-                      "no_repeat_ngram_size": 4,
+                      "no_repeat_ngram_size": 8,
                       "hotwords": CS_HOTWORDS,
                       "vad_parameters": KIKO_VAD,
                       "no_speech_threshold": 0.5, "log_prob_threshold": -1.0},

@@ -50,12 +50,16 @@
   // Stage hint per dialogue step while Kiko waits for an answer
   const STEP_HINTS = {
     ask_number: "Say your order number digit by digit",
-    ask_number_retry: "Say your order number digit by digit",
-    readback_wrong: "Say your order number digit by digit",
+    ask_number_retry: "Say your order number, or type it below",
+    readback_wrong: "Say your order number, or type it below",
     readback: "Say yes or no",
-    readback_retry: "Say yes or no",
-    verify: "Say the last four digits of your phone number",
-    verify_retry: "Say the last four digits of your phone number",
+    readback_retry: "Say yes or no, or type the number below",
+    verify: "Type the last four digits of your phone number",
+    verify_retry: "Type the last four digits of your phone number",
+    verify_use_keypad: "Type the last four digits of your phone number",
+    ask_address: "Type the new delivery address",
+    address_retry: "Type the new delivery address",
+    address_use_keypad: "Type the new delivery address",
     confirm_action: "Say yes or no",
     confirm_action_retry: "Say yes or no",
   };
@@ -652,25 +656,94 @@
 
     // Demo dialogue extras (a snapshot after reconnecting replays replies, so replace instead of adding twice)
     (t.extras || []).forEach((x) => x.remove());
-    t.extras = [];
     const newest = turnOrd(e.session, e.turn) >= lastFinalOrd;
     const live = backendState === "listening" && Number(e.session) === Number(curSession);
-    if (r.order) {
-      t.extras.push(renderOrderCard(r.order));
-    }
+    t.extras = addDialogueExtras(r, botEl, t.key, newest && live);
+
+    scrollLogBottom();
+    renderStage();
+  }
+
+  // Order card, simulated agent, typing box, and the stage hint for one reply. active = newest reply of the live
+  // session: only then does the agent wait start and the typing box accept input.
+  function addDialogueExtras(r, botEl, key, active) {
+    const extras = [];
+    if (r.order) extras.push(renderOrderCard(r.order));
     if (r.handoff) {
       const card = renderAgentCard();
-      t.extras.push(card);
-      if (newest && live) agentWait = { key: t.key, card };
+      extras.push(card);
+      if (active) agentWait = { key, card };
       else closeAgentCard(card, "back");
     }
-    t.extras.forEach((x) => botEl.appendChild(x));
-    if (newest) {
+    if (active) closeInputCards();  // only the newest reply's typing box stays open
+    if (r.input) extras.push(renderInputCard(r.input.kind, active));
+    extras.forEach((x) => botEl.appendChild(x));
+    if (active) {
       const step = r.dialogue && r.dialogue.step;
       askHint = STEP_HINTS[step] || "";
-      askKey = live && askHint ? t.key : null;
+      askKey = askHint ? key : null;
     }
+    return extras;
+  }
 
+  // Typing box for a dialogue step that waits for typed input (server: Dialogue.respond_typed). The phone digits
+  // are a password field so nobody nearby reads them; the backend never logs what was typed.
+  const INPUT_KINDS = {
+    phone: { label: "Last 4 digits of your phone number", type: "password", mode: "numeric", max: 4 },
+    address: { label: "New delivery address", type: "text", mode: "text", max: 200 },
+    order_number: { label: "Order number", type: "text", mode: "numeric", max: 12 },
+  };
+
+  function closeInputCards() {
+    logEl.querySelectorAll(".input-card:not(.is-done)").forEach((f) => {
+      f.querySelectorAll("input, button").forEach((x) => { x.disabled = true; });
+      f.classList.add("is-done");
+    });
+  }
+
+  function renderInputCard(kind, active) {
+    const k = INPUT_KINDS[kind] || INPUT_KINDS.order_number;
+    const card = el("form", "input-card");
+    const label = el("label", "ic-label", k.label);
+    const input = el("input", "ic-field");
+    input.type = k.type;
+    input.inputMode = k.mode;
+    input.maxLength = k.max;
+    input.autocomplete = "off";
+    label.appendChild(input);
+    const btn = el("button", "oc-btn", "Send");
+    btn.type = "submit";
+    card.append(label, btn);
+    if (!active) {
+      input.disabled = true;
+      btn.disabled = true;
+      card.classList.add("is-done");
+    }
+    card.onsubmit = (ev) => {
+      ev.preventDefault();
+      const value = input.value.trim();
+      if (!value) return;
+      send({ type: "typed", value });
+      input.value = "";
+      closeInputCards();
+    };
+    if (active) setTimeout(() => input.focus(), 0);
+    return card;
+  }
+
+  // Reply to typed input: a "You · typed" bubble (what the server says is safe to show) and Kiko's answer
+  let typedCount = 0;
+  function onTypedReply(e) {
+    const r = e.reply || {};
+    ensureNonEmpty();
+    const userEl = el("div", "msg msg-user");
+    userEl.append(el("span", "msg-who", "You · typed"), el("div", "bubble", r.text_final || ""));
+    const botEl = el("div", "msg msg-bot");
+    botEl.append(el("span", "msg-who", "Kiko"), el("div", "bubble", r.reply || ""));
+    logEl.append(userEl, botEl);
+    const live = backendState === "listening" && Number(e.session) === Number(curSession);
+    typedCount += 1;
+    addDialogueExtras(r, botEl, `typed:${typedCount}`, live);
     scrollLogBottom();
     renderStage();
   }
@@ -784,6 +857,7 @@
       case "final": onFinal(e); break;
       case "intent_start": onThinking(e); break;
       case "reply": onReply(e); break;
+      case "typed_reply": onTypedReply(e); break;
       case "mute":
         // Server confirms a mute change (in laptop-mic mode also one made in another tab)
         if (backendState === "listening") {

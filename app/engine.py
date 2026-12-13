@@ -43,8 +43,8 @@ from .textfilter import clean_asr_text
 STATES = ("loading", "ready", "listening", "finalizing", "stopped", "error")
 BUSY_MESSAGE = "The assistant is in use, please try again in a few minutes"
 # event yang berisi isi sesi (teks, level, balasan, mute): pada sumber browser hanya dikirim ke tab pemilik sesi
-SESSION_EVENT_TYPES = frozenset({"turn", "partial", "final", "turn_endpoint", "intent_start", "reply", "level",
-                                 "session_start", "session_stop", "mute"})
+SESSION_EVENT_TYPES = frozenset({"turn", "partial", "final", "turn_endpoint", "intent_start", "reply", "typed_reply",
+                                 "level", "session_start", "session_stop", "mute"})
 
 
 class EventBus:
@@ -156,6 +156,8 @@ class Engine:
         # mute (tombol UI): selama aktif, audio sesi diganti nol sebelum ke ASR/simpan; reset di setiap Start
         self.muted = False
         self._mute_t = 0.0
+        self._dialog = None      # Dialogue sesi yang sedang berjalan (ketikan dari kotak input masuk ke sini)
+        self._typed_t = 0.0      # ketikan terakhir: dihitung aktif untuk idle_end_s
         # percakapan lanjutan demo (app/dialogue.py; None = mati) dan akhir sesi otomatis
         self.dialogue_book = dialogue_book
         self.idle_end_s = idle_end_s  # sesi berakhir setelah N detik tanpa ucapan (0 = tidak pernah)
@@ -349,6 +351,32 @@ class Engine:
             self.bus.publish({"type": "mute", "session": sidx, "muted": on})
         return {"ok": True, "muted": on}
 
+    def typed_input(self, client_id: str | None, value: str) -> dict:
+        """Ketikan dari kotak input (kode HP, alamat, nomor pesanan) untuk langkah dialog yang sedang menunggu."""
+        with self._lock:
+            if self.source == "browser" and self._session_owner.get(self.session_index) != client_id:
+                return {"ok": False, "error": "This session belongs to another tab"}
+            if self.state != "listening" or self._dialog is None:
+                return {"ok": False, "error": f"No active conversation (status {self.state})"}
+            sidx, dialog = self.session_index, self._dialog
+            self._typed_t = time.perf_counter()
+        self._intent_pool.submit(self._typed_job, sidx, dialog, str(value)[:200])
+        return {"ok": True}
+
+    def _typed_job(self, sidx: int, dialog, value: str) -> None:
+        try:
+            r = dialog.respond_typed(value)
+        except Exception as e:  # noqa: BLE001  (dialog gagal: sesi jalan terus)
+            self.bus.log({"type": "typed_error", "session": sidx, "error": f"{type(e).__name__}: {e}"})
+            return
+        if r is None:
+            return
+        # ketikan bisa berisi alamat: tidak masuk log sesi; log hanya mencatat langkahnya
+        self.bus.publish({"type": "typed_reply", "session": sidx, "reply": r}, log=False)
+        self.bus.log({"type": "typed_reply", "session": sidx, "step": (r.get("dialogue") or {}).get("step"),
+                      "template_id": r.get("template_id")})
+        self._typed_t = time.perf_counter()
+
     def shutdown(self, timeout: float = 8.0) -> None:
         self._stop_req.set()
         if self._worker is not None:
@@ -374,6 +402,7 @@ class Engine:
             from .dialogue import Dialogue
 
             dialog = Dialogue(self.dialogue_book, self.intent.book)  # konteks percakapan hanya untuk sesi ini
+        self._dialog = dialog
 
         def a0():
             return a0_holder["a0"] if a0_holder["a0"] is not None else (src.t_audio0 if src is not None else None)
@@ -428,7 +457,7 @@ class Engine:
                 # tanpa ucapan selama idle_end_s (hening, muted, atau mic yang ditinggal): sesi diakhiri. Giliran yang
                 # masih terbuka atau balasan yang belum selesai dihitung aktif.
                 now = time.perf_counter()
-                if sess.pending() or any(not f.done() for f in intent_jobs):
+                if sess.pending() or any(not f.done() for f in intent_jobs) or now - self._typed_t < 1.0:
                     last_active = now
                 elif self.idle_end_s > 0 and now - last_active > self.idle_end_s:
                     self.bus.log({"type": "idle_end", "session": sidx, "idle_s": round(now - last_active, 1)})
@@ -491,6 +520,7 @@ class Engine:
         except Exception as e:  # noqa: BLE001
             self.set_state("error", self._error_text(e))
         finally:
+            self._dialog = None
             if src is not None:
                 src.stop()
             if sess is not None:

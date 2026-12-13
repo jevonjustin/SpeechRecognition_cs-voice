@@ -131,6 +131,9 @@ def create_app(engine, on_quit, *, hosting: bool = False, log_dir: Path | None =
             elif t == "mute":
                 r = await asyncio.to_thread(engine.set_mute, cid, bool(msg.get("on")))
                 q.put_nowait({"type": "mute_result", **r})
+            elif t == "typed":
+                r = await asyncio.to_thread(engine.typed_input, cid, str(msg.get("value", "")))
+                q.put_nowait({"type": "typed_result", **r})
 
         async def receiver():  # audio biner + perintah teks dari tab ini; deteksi tab ditutup
             try:

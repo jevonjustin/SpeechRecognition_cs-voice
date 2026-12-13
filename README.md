@@ -97,14 +97,15 @@ single-turn replies (`app/dialogue.py`, texts in the `dialogue` section of `app/
 
 - Order requests (track, invoice, cancel, change the order or the address, refund) follow the same safe steps: Kiko
   asks for the order number (said digit by digit, e.g. "five eight two zero one"), **reads it back** ("I heard ...,
-  is that right?") so a misheard number is caught before it is used, then **verifies the owner** with the last four
-  digits of the phone number. Demo: the phone always ends in **1 2 3 4**; three wrong tries hand over to an agent.
+  is that right?") so a misheard number is caught before it is used (after a miss the number can also be typed),
+  then **verifies the owner** with the last four digits of the phone number, typed in a box on screen so nobody
+  nearby hears them. Demo: the phone always ends in **1234**; three wrong tries hand over to an agent.
   A verified number is not asked again in the same session. Repeating the request without a number gives the
   general answer instead.
 - Tracking an order shows an order card. There is no order database, so the status and dates are **made up** from
   the order number, and the card says "Demo data".
 - Actions that change an order first check its status (a shipped order can't be cancelled, a refund needs a
-  delivered order), then Kiko summarizes and asks yes or no. Only a clear "yes" runs it; "no" or a still unclear
+  delivered order), then Kiko summarizes and asks yes or no (a new delivery address is typed, not spoken). Only a clear "yes" runs it; "no" or a still unclear
   answer changes nothing. Nothing is really changed (demo). Rules and texts: `dialogue.order_actions` in replies.json.
 - Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.
 - Not understood twice in a row: Kiko lists the topics it can help with; three times: it offers an agent.

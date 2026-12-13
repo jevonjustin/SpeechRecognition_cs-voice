@@ -136,15 +136,17 @@ def test_ask_readback_verify_then_status(dbook, book):
     assert r["dialogue"]["base"]["template_id"] == "intents.change_order.reply"  # tebakan RoBERTa, untuk audit
 
     r = turn(dlg, book, "yes")
-    assert r["dialogue"]["step"] == "verify" and "order" not in r
-    r = turn(dlg, book, "one two three four")
+    assert r["dialogue"]["step"] == "verify" and "order" not in r and r["input"] == {"kind": "phone"}
+    r = dlg.respond_typed(PHONE)
     assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == "58201"
+    assert r["typed"] is True and r["text_final"] == "••••"  # digit HP tidak pernah ditampilkan/dicatat
     assert r["reply"].startswith("Order 58201 ") and dlg.pending is None and "58201" in dlg.verified
 
 
 def test_verified_number_skips_readback_and_verify(dbook, book):
     dlg = new(dbook, book)
-    steps(dlg, book, "I want to track order 58201", "yes", PHONE)
+    steps(dlg, book, "I want to track order 58201", "yes")
+    dlg.respond_typed(PHONE)
     r = turn(dlg, book, "I want to track order 58201")
     assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == "58201"
 
@@ -154,6 +156,7 @@ def test_readback_no_asks_number_again(dbook, book):
     steps(dlg, book, "Where is my order?", "five eight to one five one")
     r = turn(dlg, book, "no")
     assert r["dialogue"]["step"] == "readback_wrong" and dlg.pending["step"] == "number"
+    assert r["input"] == {"kind": "order_number"}  # salah dengar: nomor boleh diketik
     r = turn(dlg, book, "five eight two one five one")
     assert r["dialogue"]["step"] == "readback" and "five eight two one five one" in r["reply"]
 
@@ -168,9 +171,9 @@ def test_readback_correction_with_new_number(dbook, book):
 def test_verify_wrong_three_times_hands_over(dbook, book):
     dlg = new(dbook, book)
     steps(dlg, book, "I want to track order 58201", "yes")
-    assert turn(dlg, book, "nine nine nine nine")["dialogue"]["step"] == "verify_retry"
-    assert turn(dlg, book, "eight eight eight eight")["dialogue"]["step"] == "verify_retry"
-    r = turn(dlg, book, "seven seven seven seven")
+    assert dlg.respond_typed("9999")["dialogue"]["step"] == "verify_retry"
+    assert dlg.respond_typed("8888")["dialogue"]["step"] == "verify_retry"
+    r = dlg.respond_typed("7777")
     assert r["dialogue"]["step"] == "verify_locked" and r["handoff"] == {"demo": True}
     assert dlg.pending is None and "58201" not in dlg.verified and "order" not in r
 
@@ -213,7 +216,8 @@ def test_only_number(text, want):
 
 def test_invoice_after_verification_uses_reply_with_number(dbook, book):
     dlg = new(dbook, book)
-    *_, r = steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes", PHONE)
+    steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes")
+    r = dlg.respond_typed(PHONE)
     assert r["template_id"] == "intents.get_invoice.reply_with_number" and "48213" in r["reply"]
     assert "order" not in r
 
@@ -262,10 +266,18 @@ ACTION_PREFIX = {"cancel_order": "cancel my order", "change_order": "change my o
                  "change_shipping_address": "change the address of order"}
 
 
+ADDRESS = "Jalan Sudirman 12, Jakarta"
+
+
 def _to_confirm(dbook, book, intent: str, status: str):
+    """Sampai langkah konfirmasi (atau penolakan status). Ganti alamat: alamat baru diketik dulu."""
     dlg = new(dbook, book)
     num = _num_with_status(status)
-    *_, r = steps(dlg, book, f"{ACTION_PREFIX[intent]} {num}", "yes", PHONE)
+    steps(dlg, book, f"{ACTION_PREFIX[intent]} {num}", "yes")
+    r = dlg.respond_typed(PHONE)
+    if r["dialogue"]["step"] == "ask_address":
+        assert r["input"] == {"kind": "address"}
+        r = dlg.respond_typed(ADDRESS)
     return dlg, r, num
 
 
@@ -371,3 +383,47 @@ def broken(mutate) -> dict:
 def test_invalid_dialogue_section_is_rejected(book, mutate, needle):
     with pytest.raises(ReplyConfigError, match=needle):
         DialogueBook(broken(mutate), book)
+
+
+# ------------------------------------------------------------------ ketikan (respond_typed)
+def test_spoken_phone_digits_are_not_used(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "I want to track order 58201", "yes")
+    r = turn(dlg, book, "one two three four")
+    assert r["dialogue"]["step"] == "verify_use_keypad" and r["input"] == {"kind": "phone"}
+    assert dlg.pending["tries"] == 0 and "58201" not in dlg.verified
+
+
+def test_new_address_is_typed_and_confirmed(dbook, book):
+    dlg, r, num = _to_confirm(dbook, book, "change_shipping_address", "ordered")
+    assert r["dialogue"]["step"] == "confirm_action" and ADDRESS in r["reply"]
+    r = turn(dlg, book, "yes")
+    assert r["dialogue"]["step"] == "action_done" and ADDRESS in r["reply"] and num in r["reply"]
+
+
+def test_short_or_spoken_address_is_asked_again(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, f"change the address of order {_num_with_status('packed')}", "yes")
+    assert dlg.respond_typed(PHONE)["dialogue"]["step"] == "ask_address"
+    assert turn(dlg, book, "Jalan Sudirman twelve")["dialogue"]["step"] == "address_use_keypad"
+    assert dlg.respond_typed("Jl. 1")["dialogue"]["step"] == "address_retry"
+
+
+def test_typed_order_number_skips_readback(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "five eight two zero one", "no")
+    r = dlg.respond_typed("58201")
+    assert r["dialogue"]["step"] == "verify" and r["text_final"] == "58201"
+
+
+def test_repeating_the_same_number_confirms_it(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "five five five five five")
+    assert turn(dlg, book, "five five five five five")["dialogue"]["step"] == "verify"
+
+
+def test_typed_input_without_a_waiting_step_is_ignored(dbook, book):
+    dlg = new(dbook, book)
+    assert dlg.respond_typed("1234") is None
+    turn(dlg, book, "Where is my order?")
+    assert dlg.respond_typed("12")["dialogue"]["step"] == "ask_number_retry"

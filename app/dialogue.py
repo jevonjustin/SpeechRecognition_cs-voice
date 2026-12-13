@@ -10,14 +10,18 @@ Intent pesanan melewati langkah yang sama (Dialogue.pending["step"] = langkah ya
             intent; tanpa nomor dan bukan permintaan baru -> tanya ulang max_retries kali, lalu jawaban umum.
   readback  nomor dibacakan ulang per digit ("I heard five eight two zero one, is that right?"): menangkap salah
             dengar ASR sebelum nomor dipakai. no -> tanya nomor lagi.
-  verify    bukti pemilik: empat digit terakhir nomor HP (DEMO: satu nilai tetap di replies.json). Salah max_tries
-            kali -> dialihkan ke agen. Nomor yang sudah terverifikasi tidak ditanya ulang dalam sesi yang sama.
+  verify    bukti pemilik: empat digit terakhir nomor HP, DIKETIK di kotak input (tidak diucapkan, supaya tidak
+            terdengar orang di sekitar; DEMO: satu nilai tetap di replies.json). Salah max_tries kali -> agen.
+            Nomor yang sudah terverifikasi tidak ditanya ulang dalam sesi yang sama.
+  address   aksi dengan ask_address (ganti alamat): alamat baru diketik, lalu masuk ke konfirmasi.
   confirm   aksi yang mengubah pesanan (order_actions): status dicek dulu (tidak boleh -> penjelasan + alternatif),
             lalu Kiko meringkas dan meminta yes/no. Hanya yes yang menjalankan; no atau tetap tidak jelas -> tidak
             ada yang berubah.
 
 Setelah verifikasi: track_order (order_status) -> status pesanan DEMO + kartu; order_actions -> alur konfirmasi;
-intent lain -> template reply_with_number. contact_human_agent -> simulasi agen. Gagal paham beruntun
+intent lain -> template reply_with_number. Langkah yang menunggu ketikan menandai balasannya dengan input (jenis
+kotak: phone, address, order_number); ketikan masuk lewat respond_typed. Nomor pesanan bisa diketik setelah gagal
+diucapkan (tanpa baca ulang: angkanya terlihat di layar). contact_human_agent -> simulasi agen. Gagal paham beruntun
 (low_confidence/empty_input): ke-2 -> Kiko memberi pilihan topik, ke-3 -> dialihkan ke agen. goodbye -> sesi berakhir.
 
 Giliran yang intent-nya diambil dari konteks ditandai classified False dan confidence None; hasil build_reply aslinya
@@ -144,9 +148,11 @@ def demo_order(number: str, today: date | None = None) -> dict:
 
 # teks per bagian -> (placeholder wajib, placeholder opsional)
 READBACK_TEXTS = {"ask": ({"digits"}, set()), "retry": ({"digits"}, set()), "wrong": (set(), set())}
-VERIFY_TEXTS = {"ask": (set(), set()), "wrong": (set(), set()), "locked": (set(), set())}
-ACTION_TEXTS = {"confirm": ({"number", "item"}, {"date"}), "confirm_retry": ({"number"}, set()),
-                "done": ({"number"}, set()), "kept": ({"number"}, set())}
+VERIFY_TEXTS = {"ask": (set(), set()), "use_keypad": (set(), set()), "wrong": (set(), set()),
+                "locked": (set(), set())}
+ACTION_TEXTS = {"confirm": ({"number", "item"}, {"date", "address"}), "confirm_retry": ({"number"}, set()),
+                "done": ({"number"}, {"address"}), "kept": ({"number"}, set())}
+ADDRESS_MIN_CHARS = 10  # alamat ketikan yang lebih pendek ditanya ulang
 FALLBACK_TEXTS = {"choices": (set(), set()), "handoff": (set(), set())}
 SECTIONS = ("ask_number", "readback", "verify", "order_status", "order_actions", "human_agent", "fallback")
 
@@ -273,7 +279,9 @@ class DialogueBook:
                     text(f"{where}.not_allowed.{k}", na[k], {"number"}, {"date"})
             if "card_status" in a and not isinstance(a["card_status"], str):
                 p.append(f"{where}.card_status: harus teks")
-            keys(where, a, {"allowed", "not_allowed", "card_status", *ACTION_TEXTS})
+            if "ask_address" in a:
+                text(f"{where}.ask_address", a["ask_address"], set())
+            keys(where, a, {"allowed", "not_allowed", "card_status", "ask_address", *ACTION_TEXTS})
         if ask:
             for x in intents("dialogue.ask_number", ask):
                 if (x not in order_intents and x not in actions
@@ -337,13 +345,34 @@ class Dialogue:
         confident = bool(r.get("classified")) and r.get("fallback") is None
         if self.pending is not None:
             handler = {"number": self._on_number, "readback": self._on_readback, "verify": self._on_verify,
-                       "confirm": self._on_confirm}[self.pending["step"]]
+                       "address": self._on_address, "confirm": self._on_confirm}[self.pending["step"]]
             out = handler(r, text, num, confident)
             if out is not None:
                 self.misses = 0
                 return out
             self.pending = None  # permintaan baru atau basa-basi: langkah yang ditunggu dibatalkan
         return self._fresh(r, num, confident)
+
+    def respond_typed(self, value: str) -> dict | None:
+        """Ketikan dari kotak input. None bila tidak ada langkah yang menunggu ketikan. text_final hanya memuat versi
+        yang aman ditampilkan/dicatat (digit HP disamarkan)."""
+        p = self.pending
+        if p is None or p["step"] not in ("number", "readback", "verify", "address"):
+            return None
+        value = (value or "").strip()
+        r = {"text_final": value, "typed": True, "intent": p["intent"], "classified": False, "confidence": None,
+             "top3": None, "fallback": None, "smalltalk": None, "template_id": None, "dialogue": None}
+        if p["step"] == "verify":
+            r["text_final"] = "•" * len(value)
+            return self._check_phone(r, re.sub(r"\D", "", value))
+        if p["step"] == "address":
+            return self._take_address(r, value)
+        num = re.sub(r"\D", "", value)  # nomor pesanan diketik: terlihat di layar, jadi tanpa baca ulang
+        if len(num) < NUMBER_MIN_DIGITS:
+            return self._say(r, p["intent"], self.book.ask_retry, "dialogue.ask_number.retry", "ask_number_retry",
+                             input_kind="order_number")
+        r["text_final"] = num
+        return self._verify_or_continue(r, p["intent"], num)
 
     # ------------------------------------------------------------------ giliran tanpa langkah yang ditunggu
     def _fresh(self, r: dict, num: str | None, confident: bool) -> dict:
@@ -389,33 +418,43 @@ class Dialogue:
             return None
         if p["tries"] < self.book.max_retries:
             p["tries"] += 1
-            return self._say(r, p["intent"], self.book.ask_retry, "dialogue.ask_number.retry", "ask_number_retry")
+            return self._say(r, p["intent"], self.book.ask_retry, "dialogue.ask_number.retry", "ask_number_retry",
+                             input_kind="order_number")
         return self._general(r, p["intent"], "number_gave_up")
 
     def _on_readback(self, r, text, num, confident):
         p = self.pending
         if num is not None and num != p["number"]:  # user langsung menyebut nomor yang benar
             return self._readback(r, p["intent"], num, "number_corrected")
-        ans = yes_no(text)
+        ans = "yes" if num == p["number"] else yes_no(text)  # nomor yang sama diulang = membenarkan
         if ans == "yes":
             return self._verify_or_continue(r, p["intent"], p["number"])
         if ans == "no":
-            self.pending = {"step": "number", "intent": p["intent"], "tries": 0}
-            return self._say(r, p["intent"], self.book.readback["wrong"], "dialogue.readback.wrong", "readback_wrong")
+            return self._number_again(r, p["intent"])
         if confident and r.get("intent") != p["intent"]:
             return None
         if p["tries"] < 1:
             p["tries"] += 1
             return self._say(r, p["intent"], self.book.readback["retry"].format(digits=spell_digits(p["number"])),
-                             "dialogue.readback.retry", "readback_retry")
-        self.pending = {"step": "number", "intent": p["intent"], "tries": 0}
-        return self._say(r, p["intent"], self.book.readback["wrong"], "dialogue.readback.wrong", "readback_wrong")
+                             "dialogue.readback.retry", "readback_retry", input_kind="order_number")
+        return self._number_again(r, p["intent"])
+
+    def _number_again(self, r: dict, intent: str) -> dict:
+        """Nomor salah dengar: tanya lagi, sekarang juga dengan kotak ketik."""
+        self.pending = {"step": "number", "intent": intent, "tries": 0}
+        return self._say(r, intent, self.book.readback["wrong"], "dialogue.readback.wrong", "readback_wrong",
+                         input_kind="order_number")
 
     def _on_verify(self, r, text, num, confident):
+        """Kode HP diucapkan: tidak dipakai (bisa terdengar orang lain), minta diketik. Tidak dihitung salah."""
         p = self.pending
-        digits = spoken_number(text, min_digits=4) or num
-        if digits is None and confident and r.get("intent") != p["intent"]:
+        if confident and r.get("intent") != p["intent"] and num is None:
             return None
+        return self._say(r, p["intent"], self.book.verify["use_keypad"], "dialogue.verify.use_keypad",
+                         "verify_use_keypad", input_kind="phone")
+
+    def _check_phone(self, r: dict, digits: str) -> dict:
+        p = self.pending
         if digits == self.book.demo_phone_last4:
             self.verified.add(p["number"])
             return self._continue(r, p["intent"], p["number"])
@@ -424,7 +463,21 @@ class Dialogue:
             self.pending = None  # berhenti: mencegah tebak-tebakan
             return self._handoff(r, self.book.verify["locked"], "dialogue.verify.locked", "verify_locked",
                                  intent=p["intent"])
-        return self._say(r, p["intent"], self.book.verify["wrong"], "dialogue.verify.wrong", "verify_retry")
+        return self._say(r, p["intent"], self.book.verify["wrong"], "dialogue.verify.wrong", "verify_retry",
+                         input_kind="phone")
+
+    def _on_address(self, r, text, num, confident):
+        """Alamat diucapkan: ASR tidak cukup andal untuk alamat, minta diketik."""
+        p = self.pending
+        if confident and r.get("intent") != p["intent"]:
+            return None
+        return self._ask_address(r, p["intent"], p["number"], "address_use_keypad")
+
+    def _take_address(self, r: dict, address: str) -> dict:
+        p = self.pending
+        if len(address) < ADDRESS_MIN_CHARS:
+            return self._ask_address(r, p["intent"], p["number"], "address_retry")
+        return self._confirm(r, p["intent"], p["number"], p["order"], address)
 
     def _on_confirm(self, r, text, num, confident):
         p = self.pending
@@ -441,7 +494,7 @@ class Dialogue:
         if ans == "yes":
             if a.get("card_status"):
                 r["order"] = {**p["order"], "status": a["card_status"]}
-            return self._say(r, p["intent"], a["done"].format(number=n),
+            return self._say(r, p["intent"], a["done"].format(number=n, address=p["address"]),
                              f"dialogue.order_actions.{p['intent']}.done", "action_done", number=n)
         # "no", atau tetap tidak jelas: lebih aman tidak mengubah apa pun
         return self._say(r, p["intent"], a["kept"].format(number=n),
@@ -460,7 +513,8 @@ class Dialogue:
         if num in self.verified:
             return self._continue(r, intent, num)
         self.pending = {"step": "verify", "intent": intent, "number": num, "tries": 0}
-        return self._say(r, intent, self.book.verify["ask"], "dialogue.verify.ask", "verify", number=num)
+        return self._say(r, intent, self.book.verify["ask"], "dialogue.verify.ask", "verify", number=num,
+                         input_kind="phone")
 
     def _continue(self, r: dict, intent: str, num: str) -> dict:
         """Nomor sudah benar dan terverifikasi: jawab sesuai jenis intent."""
@@ -474,10 +528,10 @@ class Dialogue:
                 return self._say(r, intent, a["not_allowed"][st].format(number=num, date=order["date_text"]),
                                  f"dialogue.order_actions.{intent}.not_allowed.{st}", "action_not_allowed",
                                  number=num)
-            self.pending = {"step": "confirm", "intent": intent, "number": num, "order": order, "tries": 0}
-            reply = a["confirm"].format(number=num, item=order["item"].lower(), date=order["date_text"])
-            return self._say(r, intent, reply, f"dialogue.order_actions.{intent}.confirm", "confirm_action",
-                             number=num)
+            if "ask_address" in a:
+                self.pending = {"step": "address", "intent": intent, "number": num, "order": order}
+                return self._ask_address(r, intent, num, "ask_address")
+            return self._confirm(r, intent, num, order)
         if intent in self.book.order_intents:
             r["order"] = order
             return self._say(r, intent, self.book.order_replies[order["status"]].format(number=num,
@@ -486,9 +540,23 @@ class Dialogue:
         return self._say(r, intent, self.replies.intents[intent]["reply_with_number"].format(number=num),
                          f"intents.{intent}.reply_with_number", "number_reply", number=num)
 
+    def _ask_address(self, r: dict, intent: str, num: str, step: str) -> dict:
+        r["order"] = self.pending["order"]
+        return self._say(r, intent, self.book.actions[intent]["ask_address"],
+                         f"dialogue.order_actions.{intent}.ask_address", step, number=num, input_kind="address")
+
+    def _confirm(self, r: dict, intent: str, num: str, order: dict, address: str | None = None) -> dict:
+        """Ringkas aksinya lalu minta yes/no."""
+        self.pending = {"step": "confirm", "intent": intent, "number": num, "order": order, "tries": 0,
+                        "address": address}
+        r["order"] = order
+        reply = self.book.actions[intent]["confirm"].format(number=num, item=order["item"].lower(),
+                                                            date=order["date_text"], address=address)
+        return self._say(r, intent, reply, f"dialogue.order_actions.{intent}.confirm", "confirm_action", number=num)
+
     # ------------------------------------------------------------------ penyusun hasil
     def _say(self, r: dict, intent: str, reply: str, template_id: str, step: str, number: str | None = None,
-             via: str | None = None, from_context: bool = True) -> dict:
+             via: str | None = None, from_context: bool = True, input_kind: str | None = None) -> dict:
         base = _base(r)
         if from_context:
             self._from_context(r, intent)
@@ -496,6 +564,8 @@ class Dialogue:
         r["dialogue"] = {"step": step, "for_intent": intent, "base": base}
         if via:
             r["dialogue"]["via"] = via
+        if input_kind:
+            r["input"] = {"kind": input_kind}  # UI menampilkan kotak ketik jenis ini
         return r
 
     def _general(self, r: dict, intent: str, step: str) -> dict:
