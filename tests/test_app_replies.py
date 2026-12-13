@@ -215,9 +215,10 @@ def test_intent_templates_are_faq_answers(where, tpl):
     assert "?" not in tpl, where
     assert not any(b in low for b in BANNED), (where, [b for b in BANNED if b in low])
     assert len(tpl.split()) <= INTENT_MAX_WORDS, where
-    steps = tpl.split("\n")[1:]
-    if steps:  # pembuka + langkah "- ..." (UI menampilkannya sebagai daftar bernomor)
-        assert 2 <= len(steps) <= 6 and all(x.startswith("- ") for x in steps), where
+    rest = tpl.split("\n")[1:]
+    if rest:  # pembuka + langkah "- ..." (daftar bernomor di UI) + paling banyak satu catatan biasa di akhir
+        steps = [x for x in rest if x.startswith("- ")]
+        assert 2 <= len(steps) <= 6 and rest[:len(steps)] == steps and len(rest) - len(steps) <= 1, where
     else:
         assert 1 <= tpl.count(".") <= 3, where  # 1-3 kalimat
 
@@ -272,6 +273,7 @@ def test_smalltalk_single_phrase_up_to_four_words(book):
     ("thanks a lot thank you", "thanks"), ("thank you so much goodbye", "goodbye"),
     ("hello there good morning", "greeting"), ("bye bye see you later", "goodbye"),
     ("good morning thank you", "thanks"), ("thank you thats all", "goodbye"),
+    ("no thank you", "thanks"), ("no no thanks", "thanks"),
 ])
 def test_smalltalk_combinations(book, text, kind):
     clf = fake("track_order", 0.99)

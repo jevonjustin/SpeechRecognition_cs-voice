@@ -2,28 +2,28 @@
   "_about": "Template balasan agen (Tahap B, gaya FAQ). Dibuat oleh AI (Claude Code), PERLU DITINJAU mahasiswa. Aplikasi memproses tiap giliran sendiri-sendiri (tanpa konteks, tanpa backend pesanan/email/agen), jadi template intent tidak bertanya balik, tidak meminta informasi, dan tidak menjanjikan tindakan sistem; isinya langkah yang bisa dilakukan customer sendiri dengan nama menu umum (My Orders, Account Settings, Help Center). 'reply' tanpa placeholder; 'reply_with_number' (opsional) wajib memuat {number}. Tanpa nama toko, tanpa angka, tanpa tanda tanya, maksimal 40 kata. smalltalk: dicocokkan SEBELUM classifier, hanya bila text_norm giliran (maks 4 kata) sama persis dengan salah satu frasa.",
   "intents": {
     "cancel_order": {
-      "reply": "You can cancel an order yourself:\n- Go to My Orders and open the order.\n- Select Cancel Order.\n- If that option isn't shown, the order has already been processed, so request a return instead.",
-      "reply_with_number": "To cancel order {number}:\n- Go to My Orders and open that order.\n- Select Cancel Order.\n- If that option isn't shown, the order has already been processed, so request a return instead."
+      "reply": "You can cancel an order yourself:\n- Go to My Orders and open the order.\n- Select Cancel Order.\nIf that option isn't shown, the order has already been processed, so request a return instead.",
+      "reply_with_number": "To cancel order {number}:\n- Go to My Orders and open that order.\n- Select Cancel Order.\nIf that option isn't shown, the order has already been processed, so request a return instead."
     },
     "change_order": {
-      "reply": "To change an order:\n- Go to My Orders and open the order.\n- Select Edit Order.\n- Add, remove, or update items, then save.\n- Orders that are already being packed can't be edited anymore.",
-      "reply_with_number": "To change order {number}:\n- Go to My Orders and open that order.\n- Select Edit Order.\n- Add, remove, or update items, then save.\n- Orders that are already being packed can't be edited anymore."
+      "reply": "To change an order:\n- Go to My Orders and open the order.\n- Select Edit Order.\n- Add, remove, or update items, then save.\nOrders that are already being packed can't be edited anymore.",
+      "reply_with_number": "To change order {number}:\n- Go to My Orders and open that order.\n- Select Edit Order.\n- Add, remove, or update items, then save.\nOrders that are already being packed can't be edited anymore."
     },
     "change_shipping_address": {
-      "reply": "To change the delivery address of an order:\n- Go to My Orders and open the order.\n- Select Change Address.\n- Enter the new address and save.\n- This only works before the order ships."
+      "reply": "To change the delivery address of an order:\n- Go to My Orders and open the order.\n- Select Change Address.\n- Enter the new address and save.\nThis only works before the order ships."
     },
     "check_cancellation_fee": {
-      "reply": "Here's how to check a cancellation fee:\n- Go to My Orders and open the order.\n- Select Cancel Order. Any fee is shown before you confirm.\n- Our general terms are in the Help Center under Cancellations."
+      "reply": "Here's how to check a cancellation fee:\n- Go to My Orders and open the order.\n- Select Cancel Order. Any fee is shown before you confirm.\nOur general terms are in the Help Center under Cancellations."
     },
     "check_invoice": {
       "reply": "To view an invoice:\n- Go to My Orders and open the order.\n- Select View Invoice to see the items, charges, and payment details.",
       "reply_with_number": "To view the invoice for order {number}:\n- Go to My Orders and open that order.\n- Select View Invoice to see the items, charges, and payment details."
     },
     "check_payment_methods": {
-      "reply": "We accept these payment methods:\n- Credit and debit cards.\n- Bank transfer and virtual accounts.\n- E-wallets.\n- Cash on delivery in some areas.\n- You can manage saved methods in Account Settings under Payment Methods."
+      "reply": "We accept these payment methods:\n- Credit and debit cards.\n- Bank transfer and virtual accounts.\n- E-wallets.\n- Cash on delivery in some areas.\nYou can manage saved methods in Account Settings under Payment Methods."
     },
     "check_refund_policy": {
-      "reply": "Our refund policy in short:\n- You can return most items within thirty days of delivery.\n- Items must be unused and in their original packaging.\n- Some items can't be returned, such as personal care products and gift cards.\n- The refund goes back to your original payment method once we receive the item."
+      "reply": "Our refund policy in short:\n- Return most items within thirty days of delivery.\n- Items must be unused and in their original packaging.\n- Personal care products and gift cards can't be returned.\n- The refund goes to your original payment method after we receive the item.\nThe full policy is in the Help Center under Returns and Refunds."
     },
     "complaint": {
       "reply": "I'm really sorry about your experience. You can file a complaint through the Contact Us form in the Help Center. Please describe what happened and add your order number and any photos, so our team can sort it out quickly."
@@ -35,16 +35,16 @@
       "reply": "To talk to a person, open the Contact Us page in the Help Center and choose live chat or phone, where a customer service agent can help you."
     },
     "create_account": {
-      "reply": "To create an account:\n- Select Sign Up at the top of the page.\n- Enter your name, email address, and a password.\n- Open the confirmation link we email you.\n- For your security, passwords are never entered in this chat."
+      "reply": "To create an account:\n- Select Sign Up at the top of the page.\n- Enter your name, email address, and a password.\n- Open the confirmation link we email you.\nFor your security, passwords are never entered in this chat."
     },
     "delete_account": {
-      "reply": "To delete your account:\n- Download any invoices you still need first.\n- Go to Account Settings and select Close Account.\n- Follow the confirmation steps.\n- Deleting an account is permanent and can't be undone."
+      "reply": "To delete your account:\n- Download any invoices you still need first.\n- Go to Account Settings and select Close Account.\n- Follow the confirmation steps.\nDeleting an account is permanent and can't be undone."
     },
     "delivery_options": {
-      "reply": "These are our delivery options:\n- Standard: three to five working days.\n- Express: one to two working days.\n- Same day: in selected cities, for orders placed before noon.\n- You'll see which ones are available for your address at checkout."
+      "reply": "These are our delivery options:\n- Standard: three to five working days.\n- Express: one to two working days.\n- Same day: in selected cities, for orders placed before noon.\nYou'll see which ones are available for your address at checkout."
     },
     "delivery_period": {
-      "reply": "To see when your order arrives:\n- Go to My Orders and open the order.\n- The estimated delivery date and tracking updates are shown there.\n- General delivery times are in the Help Center under Shipping.",
+      "reply": "To see when your order arrives:\n- Go to My Orders and open the order.\n- The estimated delivery date and tracking updates are shown there.\nGeneral delivery times are in the Help Center under Shipping.",
       "reply_with_number": "To see when order {number} arrives:\n- Go to My Orders and open that order.\n- The estimated delivery date and tracking updates are shown there."
     },
     "edit_account": {
@@ -55,14 +55,14 @@
       "reply_with_number": "To get the invoice for order {number}:\n- Go to My Orders and open that order.\n- Select Download Invoice to save it as a PDF."
     },
     "get_refund": {
-      "reply": "To request a refund:\n- Go to My Orders and open the order.\n- Select Return or Refund.\n- Choose the items and the reason.\n- You can follow the progress on the same page.",
-      "reply_with_number": "To request a refund for order {number}:\n- Go to My Orders and open that order.\n- Select Return or Refund.\n- Choose the items and the reason.\n- You can follow the progress on the same page."
+      "reply": "To request a refund:\n- Go to My Orders and open the order.\n- Select Return or Refund.\n- Choose the items and the reason.\nYou can follow the progress on the same page.",
+      "reply_with_number": "To request a refund for order {number}:\n- Go to My Orders and open that order.\n- Select Return or Refund.\n- Choose the items and the reason.\nYou can follow the progress on the same page."
     },
     "newsletter_subscription": {
-      "reply": "To manage the newsletter:\n- Go to Account Settings and open Email Preferences.\n- Turn the newsletter on or off.\n- You can also unsubscribe with the link at the bottom of any newsletter email."
+      "reply": "To manage the newsletter:\n- Go to Account Settings and open Email Preferences.\n- Turn the newsletter on or off.\nYou can also unsubscribe with the link at the bottom of any newsletter email."
     },
     "payment_issue": {
-      "reply": "Sorry about the payment trouble. Here's what to check first:\n- Open the order in My Orders to see the payment status.\n- Check your card details in Account Settings under Payment Methods.\n- A failed payment is usually released by your bank within a few days."
+      "reply": "Sorry about the payment trouble. Here's what to check first:\n- Open the order in My Orders to see the payment status.\n- Check your card details in Account Settings under Payment Methods.\nA failed payment is usually released by your bank within a few days."
     },
     "place_order": {
       "reply": "To place an order:\n- Add the items you want to your cart.\n- Select Checkout.\n- Choose your delivery address and payment method.\n- Confirm the order."
@@ -71,13 +71,13 @@
       "reply": "To reset your password:\n- Select Forgot Password on the sign-in page.\n- Enter the email address of your account.\n- Open the reset link we email you and choose a new password."
     },
     "registration_problems": {
-      "reply": "If you can't sign up, try this:\n- Check that your email address isn't already registered. If it is, use Forgot Password.\n- Make sure your password meets the rules shown on the form.\n- Check your spam folder for the confirmation email.\n- More help is in the Help Center under Account."
+      "reply": "If you can't sign up, try this:\n- Check that your email address isn't already registered. If it is, use Forgot Password.\n- Make sure your password meets the rules shown on the form.\n- Check your spam folder for the confirmation email.\nMore help is in the Help Center under Account."
     },
     "review": {
-      "reply": "Thanks for wanting to share your feedback! To review a purchase:\n- Go to My Orders and open the order.\n- Select Write a Review.\n- For general feedback, use the Help Center."
+      "reply": "Thanks for wanting to share your feedback! To review a purchase:\n- Go to My Orders and open the order.\n- Select Write a Review.\nFor general feedback, use the Help Center."
     },
     "set_up_shipping_address": {
-      "reply": "To add a shipping address:\n- Go to Account Settings and select Addresses.\n- Select Add New Address and fill it in.\n- You can set it as your default for future orders."
+      "reply": "To add a shipping address:\n- Go to Account Settings and select Addresses.\n- Select Add New Address and fill it in.\nYou can set it as your default for future orders."
     },
     "switch_account": {
       "reply": "To switch to a different account type:\n- Go to Account Settings and select Account Type.\n- Compare the available plans.\n- Choose the one you want and confirm."
@@ -325,7 +325,7 @@
       "reply": "Of course. In a real store I would connect you to a customer service agent now. This is a demo, so no one will join."
     },
     "offer_agent": {
-      "_about": "Intent yang dijawab lalu ditawari agen (yes -> human_agent.reply, no -> declined). Juga dipakai setelah gagal paham ketiga.",
+      "_about": "Intent yang dijawab lalu ditawari agen (yes -> human_agent.reply, no -> declined). Juga dipakai setelah gagal paham ketiga. Jawaban yes/no bisa diucapkan atau lewat tombol.",
       "intents": [
         "payment_issue",
         "contact_customer_service",
@@ -333,6 +333,40 @@
       ],
       "ask": "Would you like me to connect you to a customer service agent?",
       "declined": "No problem! If you need anything else, just ask."
+    },
+    "clarify": {
+      "_about": "Confidence di bawah ambang tapi tebakan teratas >= min_confidence: Kiko bertanya dulu (yes -> diproses sebagai intent itu, no -> pilihan topik). what = frasa per intent.",
+      "ask": "Sorry, I'm not completely sure. Do you want to {what}?",
+      "min_confidence": 0.3,
+      "what": {
+        "cancel_order": "cancel an order",
+        "change_order": "change the items in an order",
+        "change_shipping_address": "change the delivery address of an order",
+        "check_cancellation_fee": "check the cancellation fee",
+        "check_invoice": "see an invoice",
+        "check_payment_methods": "know which payment methods we accept",
+        "check_refund_policy": "know our refund policy",
+        "complaint": "make a complaint",
+        "contact_customer_service": "contact customer service",
+        "contact_human_agent": "talk to a person",
+        "create_account": "create an account",
+        "delete_account": "delete your account",
+        "delivery_options": "know the delivery options",
+        "delivery_period": "know when your order will arrive",
+        "edit_account": "change your account details",
+        "get_invoice": "get a copy of an invoice",
+        "get_refund": "request a refund",
+        "newsletter_subscription": "manage the newsletter",
+        "payment_issue": "sort out a payment problem",
+        "place_order": "place a new order",
+        "recover_password": "reset your password",
+        "registration_problems": "fix a sign-up problem",
+        "review": "leave a review",
+        "set_up_shipping_address": "add a shipping address",
+        "switch_account": "switch your account type",
+        "track_order": "track an order",
+        "track_refund": "check on a refund"
+      }
     },
     "fallback": {
       "choices": "Sorry, I'm still not sure what you need. Is it about an order, a refund, an invoice, or your account?",

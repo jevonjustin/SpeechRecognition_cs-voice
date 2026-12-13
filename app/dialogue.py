@@ -27,7 +27,8 @@ user menyebut pesanan lain ("another order"). Perubahan yang sudah dikonfirmasi 
 Setelah verifikasi: track_order/delivery_period (order_status) -> status pesanan DEMO + kartu (cancelled ->
 cancelled_order); order_actions -> alur konfirmasi, atau tawaran aksi lain (offer, mis. refund sebelum dikirim ->
 cancel); send_invoice -> email diketik lalu "terkirim"; intent lain -> template reply_with_number. offer_agent:
-jawab dulu lalu tawarkan agen (yes/no), juga setelah gagal paham ketiga. Langkah yang menunggu ketikan menandai balasannya dengan input (jenis
+jawab dulu lalu tawarkan agen (yes/no atau tombol), juga setelah gagal paham ketiga. clarify: confidence di bawah
+ambang tapi tebakan teratas cukup -> "Do you want to ...?" dulu, bukan langsung "not sure". Langkah yang menunggu ketikan menandai balasannya dengan input (jenis
 kotak: phone, address, order_number); ketikan masuk lewat respond_typed. Nomor pesanan bisa diketik setelah gagal
 diucapkan (tanpa baca ulang: angkanya terlihat di layar). contact_human_agent -> simulasi agen. Gagal paham beruntun
 (low_confidence/empty_input): ke-2 -> Kiko memberi pilihan topik, ke-3 -> menawarkan agen. goodbye -> sesi berakhir.
@@ -210,7 +211,7 @@ CANCELLED_TEXTS = {"status": ({"number"}, set()), "action": ({"number"}, set())}
 OFFER_AGENT_TEXTS = {"ask": (set(), set()), "declined": (set(), set())}
 INVOICE_TEXTS = {"ask_email": ({"number"}, set()), "email_retry": (set(), set()), "sent": ({"number", "email"}, set())}
 SECTIONS = ("ask_number", "readback", "verify", "order_status", "cancelled_order", "order_actions", "send_invoice",
-            "human_agent", "offer_agent", "fallback")
+            "human_agent", "offer_agent", "clarify", "fallback")
 EMAIL_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # "another/other/different order": pesanan lain, jadi pesanan terakhir di sesi tidak dipakai otomatis
 _OTHER_ORDER_RE = re.compile(r"\b(?:another|other|different|second|new)\b", re.IGNORECASE)
@@ -245,6 +246,9 @@ class DialogueBook:
         self.offer_agent: dict[str, str] = {k: data["offer_agent"][k] for k in OFFER_AGENT_TEXTS}
         self.invoice_intents: list[str] = list(data["send_invoice"]["intents"])
         self.invoice: dict[str, str] = {k: data["send_invoice"][k] for k in INVOICE_TEXTS}
+        self.clarify_ask: str = data["clarify"]["ask"]
+        self.clarify_min: float = float(data["clarify"]["min_confidence"])
+        self.clarify_what: dict[str, str] = dict(data["clarify"]["what"])
 
     @classmethod
     def load(cls, path: Path, book: ReplyBook) -> DialogueBook | None:
@@ -313,6 +317,7 @@ class DialogueBook:
         order, actions, agent, fallback = (section("order_status"), section("order_actions"), section("human_agent"),
                                            section("fallback"))
         cancelled, offer_agent, invoice = section("cancelled_order"), section("offer_agent"), section("send_invoice")
+        clarify = section("clarify")
         order_intents = intents("dialogue.order_status", order) if order else []
         if order:
             reps = order.get("replies")
@@ -390,6 +395,20 @@ class DialogueBook:
                     p.append(f"dialogue.send_invoice.intents: '{x}' harus ada di ask_number.intents")
             texts("dialogue.send_invoice", invoice, INVOICE_TEXTS)
             keys("dialogue.send_invoice", invoice, {"intents", *INVOICE_TEXTS})
+        if clarify:
+            text("dialogue.clarify.ask", clarify.get("ask"), {"what"})
+            mc = clarify.get("min_confidence")
+            if not isinstance(mc, (int, float)) or isinstance(mc, bool) or not 0 < mc < 1:
+                p.append("dialogue.clarify.min_confidence: harus angka di antara 0 dan 1")
+            what = clarify.get("what")
+            if not isinstance(what, dict) or not what:
+                p.append("dialogue.clarify.what: harus objek intent -> frasa")
+            else:
+                for x, phrase in what.items():
+                    if x not in labels:
+                        p.append(f"dialogue.clarify.what: intent tidak dikenal model '{x}'")
+                    text(f"dialogue.clarify.what.{x}", phrase, set())
+            keys("dialogue.clarify", clarify, {"ask", "min_confidence", "what"})
         if agent:
             intents("dialogue.human_agent", agent)
             text("dialogue.human_agent.reply", agent.get("reply"), set())
@@ -436,7 +455,7 @@ class Dialogue:
         if self.pending is not None:
             handler = {"number": self._on_number, "readback": self._on_readback, "verify": self._on_verify,
                        "address": self._on_address, "confirm": self._on_confirm, "email": self._on_email,
-                       "agent_offer": self._on_agent_offer}[self.pending["step"]]
+                       "agent_offer": self._on_agent_offer, "clarify": self._on_clarify}[self.pending["step"]]
             out = handler(r, text, num, confident)
             if out is not None:
                 self.misses = 0
@@ -448,7 +467,7 @@ class Dialogue:
         """Ketikan dari kotak input. None bila tidak ada langkah yang menunggu ketikan. text_final hanya memuat versi
         yang aman ditampilkan/dicatat (digit HP disamarkan)."""
         p = self.pending
-        if p is None or p["step"] not in ("number", "readback", "verify", "address", "confirm", "email"):
+        if p is None or p["step"] not in ("number", "readback", "verify", "address", "confirm", "email", "agent_offer"):
             return None
         if p["step"] == "confirm" and not p.get("heard"):
             return None  # konfirmasi aksi biasa hanya dengan yes/no
@@ -462,6 +481,9 @@ class Dialogue:
             return self._take_address(r, value)
         if p["step"] == "email":
             return self._take_email(r, value)
+        if p["step"] == "agent_offer":  # tombol "Connect to an agent" / "No thanks"
+            r["text_final"] = "Connect me to an agent" if value == "yes" else "No, thanks"
+            return self._on_agent_offer(r, value, None, False)
         num = re.sub(r"\D", "", value)  # nomor pesanan diketik: terlihat di layar, jadi tanpa baca ulang
         if len(num) < NUMBER_MIN_DIGITS:
             return self._say(r, p["intent"], self.book.ask_retry, "dialogue.ask_number.retry", "ask_number_retry",
@@ -473,7 +495,7 @@ class Dialogue:
     def _fresh(self, r: dict, text: str, num: str | None, confident: bool) -> dict:
         self.heard_address = None
         if r.get("fallback") in ("low_confidence", "empty_input"):
-            return self._miss(r)
+            return self._miss(r, text)
         self.misses = 0
         if not confident:
             return r
@@ -484,8 +506,8 @@ class Dialogue:
             return self._handoff(r, self.book.agent_reply, "dialogue.human_agent.reply", "handoff")
         if intent in self.book.offer_agent_intents:  # jawab dulu, lalu tawarkan agen (tidak langsung disambungkan)
             self.pending = {"step": "agent_offer", "intent": intent}
-            return self._say(r, intent, f"{r['reply']} {self.book.offer_agent['ask']}", "dialogue.offer_agent.ask",
-                             "agent_offer", from_context=False)
+            return self._say(r, intent, f"{r['reply']}\n{self.book.offer_agent['ask']}", "dialogue.offer_agent.ask",
+                             "agent_offer", from_context=False, input_kind="agent")
         if self.book.needs_number(intent):
             if num is not None:
                 return self._readback(r, intent, num, "number_in_request")
@@ -497,17 +519,25 @@ class Dialogue:
                                  from_context=False, input_kind="order_number")
         return r
 
-    def _miss(self, r: dict) -> dict:
-        """Gagal paham bertahap: ke-1 fallback biasa, ke-2 pilihan topik, ke-3 tawarkan agen (yes/no)."""
+    def _miss(self, r: dict, text: str) -> dict:
+        """Gagal paham bertahap: tebakan teratas cukup yakin -> tanya dulu ("Do you want to ...?"); selain itu ke-1
+        fallback biasa, ke-2 pilihan topik. Ke-3 selalu tawarkan agen (yes/no, tidak langsung disambungkan)."""
         self.misses += 1
-        if self.misses == 2:
-            r.update(reply=self.book.fallback["choices"], template_id="dialogue.fallback.choices")
-            r["dialogue"] = {"step": "fallback_choices", "base": _base(r)}
-        elif self.misses >= 3:  # tawarkan agen, jangan langsung disambungkan
+        top = (r.get("top3") or [{}])[0] if r.get("fallback") == "low_confidence" else {}
+        if self.misses >= 3:
             self.misses = 0
             self.pending = {"step": "agent_offer", "intent": None}
-            r.update(reply=self.book.fallback["offer_agent"], template_id="dialogue.fallback.offer_agent")
+            r.update(reply=self.book.fallback["offer_agent"], template_id="dialogue.fallback.offer_agent",
+                     input={"kind": "agent"})
             r["dialogue"] = {"step": "fallback_offer_agent", "base": _base(r)}
+        elif top.get("confidence", 0) >= self.book.clarify_min and top.get("intent") in self.book.clarify_what:
+            self.pending = {"step": "clarify", "intent": top["intent"], "text": text}
+            r.update(reply=self.book.clarify_ask.format(what=self.book.clarify_what[top["intent"]]),
+                     template_id="dialogue.clarify.ask")
+            r["dialogue"] = {"step": "clarify", "for_intent": top["intent"], "base": _base(r)}
+        elif self.misses == 2:
+            r.update(reply=self.book.fallback["choices"], template_id="dialogue.fallback.choices")
+            r["dialogue"] = {"step": "fallback_choices", "base": _base(r)}
         return r
 
     # ------------------------------------------------------------------ langkah yang ditunggu
@@ -612,10 +642,14 @@ class Dialogue:
                          f"dialogue.order_actions.{p['intent']}.kept", "action_kept", number=n)
 
     def _on_email(self, r, text, num, confident):
-        """Email diucapkan: ASR tidak andal untuk alamat email, minta diketik."""
+        """Email diucapkan: ASR tidak andal untuk alamat email, minta diketik. "another order" -> tanya nomor."""
         p = self.pending
         if confident and r.get("intent") != p["intent"]:
             return None
+        if _OTHER_ORDER_RE.search(text):
+            self.pending = {"step": "number", "intent": p["intent"], "tries": 0}
+            return self._say(r, p["intent"], self.book.ask_reply, "dialogue.ask_number.reply", "ask_number",
+                             input_kind="order_number")
         return self._say(r, p["intent"], self.book.invoice["email_retry"], "dialogue.send_invoice.email_retry",
                          "email_retry", number=p["number"], input_kind="email", prefill=self.email)
 
@@ -630,15 +664,36 @@ class Dialogue:
 
     def _on_agent_offer(self, r, text, num, confident):
         ans = yes_no(text)
+        intent = self.pending["intent"] or "contact_human_agent"  # tag giliran ini: dari tawaran, bukan prediksi
         if ans == "yes":
             self.pending = None
-            return self._handoff(r, self.book.agent_reply, "dialogue.human_agent.reply", "handoff")
+            return self._handoff(r, self.book.agent_reply, "dialogue.human_agent.reply", "handoff", intent=intent)
         if ans == "no":
             self.pending = None
-            r.update(reply=self.book.offer_agent["declined"], template_id="dialogue.offer_agent.declined")
-            r["dialogue"] = {"step": "agent_declined", "base": _base(r)}
-            return r
+            return self._say(r, intent, self.book.offer_agent["declined"], "dialogue.offer_agent.declined",
+                             "agent_declined")
         return None  # bukan jawaban: tawaran batal, giliran diproses sebagai permintaan baru
+
+    def _on_clarify(self, r, text, num, confident):
+        """Jawaban untuk "Do you want to ...?": yes -> kalimat awal diproses sebagai intent itu (nomor di kalimat
+        awal tetap dipakai), no -> pilihan topik."""
+        p = self.pending
+        ans = yes_no(text)
+        if ans == "yes":
+            self.pending, self.misses = None, 0
+            entry = self.replies.intents[p["intent"]]
+            r.update(intent=p["intent"], confidence=None, top3=None, classified=False, fallback=None, smalltalk=None,
+                     reply=entry["reply"], template_id=f"intents.{p['intent']}.reply")
+            out = self._fresh(r, p["text"], find_number(p["text"]), True)
+            if out["dialogue"] is None:
+                out["dialogue"] = {"step": "clarified", "for_intent": p["intent"], "base": _base(out)}
+            return out
+        if ans == "no":
+            self.pending = None
+            r.update(reply=self.book.fallback["choices"], template_id="dialogue.fallback.choices")
+            r["dialogue"] = {"step": "fallback_choices", "base": _base(r)}
+            return r
+        return None
 
     # ------------------------------------------------------------------ langkah alur pesanan
     def _readback(self, r: dict, intent: str, num: str, via: str) -> dict:

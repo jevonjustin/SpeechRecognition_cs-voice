@@ -63,8 +63,9 @@
     confirm_action: "Say yes or no",
     confirm_heard_address: "Say yes, or type the correct address below",
     offer_action: "Say yes or no",
-    agent_offer: "Say yes or no",
-    fallback_offer_agent: "Say yes or no",
+    agent_offer: "Say yes or no, or use the buttons",
+    clarify: "Say yes or no",
+    fallback_offer_agent: "Say yes or no, or use the buttons",
     ask_email: "Type your email address below",
     email_retry: "Type your email address below",
     address_heard_wrong: "Type the new delivery address",
@@ -742,6 +743,7 @@
   }
 
   function renderInputCard(kind, active, value) {
+    if (kind === "agent") return renderAgentChoice(active);
     const k = INPUT_KINDS[kind] || INPUT_KINDS.order_number;
     const card = el("form", "input-card");
     const label = el("label", "ic-label", k.label);
@@ -769,6 +771,23 @@
       closeInputCards();
     };
     if (active) setTimeout(() => input.focus(), 0);
+    return card;
+  }
+
+  // Agent offer: answer with a button instead of saying yes or no
+  function renderAgentChoice(active) {
+    const card = el("div", "input-card choice-card");
+    for (const [label, value] of [["Connect to an agent", "yes"], ["No thanks", "no"]]) {
+      const btn = el("button", "oc-btn", label);
+      btn.type = "button";
+      btn.disabled = !active;
+      btn.onclick = () => {
+        send({ type: "typed", value });
+        closeInputCards();
+      };
+      card.appendChild(btn);
+    }
+    if (!active) card.classList.add("is-done");
     return card;
   }
 

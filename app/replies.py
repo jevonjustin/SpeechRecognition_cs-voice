@@ -43,9 +43,10 @@ NUMBER_MIN_DIGITS = 4
 # "hello") tetap diklasifikasi dan bisa jatuh ke low_confidence.
 FILLER_WORDS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mhm", "mmm", "ah", "ahh", "er", "erm",
                           "eh", "oh", "huh", "you"})
-# Kata pembuka yang diabaikan di AWAL giliran sebelum mencocokkan smalltalk: "mm hi how are you", "alright how are you"
+# Kata pembuka yang diabaikan di AWAL giliran sebelum mencocokkan smalltalk: "mm hi how are you", "alright how are you",
+# "no thank you" (jawaban untuk "anything else?")
 SMALLTALK_LEAD_FILLERS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "ah", "ahh", "er", "erm", "eh",
-                                    "oh", "well", "so", "alright", "okay", "ok"})
+                                    "oh", "well", "so", "alright", "okay", "ok", "no", "nope"})
 # Deretan digit yang boleh dipisah spasi, koma, atau tanda hubung: "48213", "4 8 2 1 3", "1, 2, 5", "48-213".
 _NUMBER_RUN = re.compile(r"\d(?:[ \t,\-]*\d)*")
 

@@ -40,7 +40,7 @@ def dbook(book) -> DialogueBook:
 def clf(table: dict[str, tuple[str, float]]):
     """classify palsu: text_norm -> (intent, confidence); kalimat lain -> complaint 0.30 (di bawah ambang)."""
     def classify(tn):
-        intent, conf = table.get(tn, ("complaint", 0.30))
+        intent, conf = table.get(tn, ("complaint", 0.20))  # di bawah clarify.min_confidence
         return {"intent": intent, "confidence": conf, "inference_ms": 1.0, "top3": [{"intent": intent,
                                                                                      "confidence": conf}]}
     return classify
@@ -51,6 +51,7 @@ TABLE = {
     "where is my order one zero zero": ("track_order", 0.97),
     "i want to check another order": ("track_order", 0.95),
     "my payment failed": ("payment_issue", 0.97),
+    "i want a refund for an order 98765": ("get_refund", 0.51),  # di bawah ambang: Kiko bertanya dulu
     "i need a copy of my invoice": ("get_invoice", 0.95),
     "i want to talk to a human agent": ("contact_human_agent", 0.99),
     "i want to track order 58201": ("track_order", 0.98),
@@ -416,6 +417,9 @@ def broken(mutate) -> dict:
     (lambda d: d["send_invoice"]["intents"].append("complaint"), "ask_number"),
     (lambda d: d["send_invoice"].update(sent="Sent to {email}."), "placeholder"),
     (lambda d: d["offer_agent"].pop("declined"), "declined"),
+    (lambda d: d["clarify"].update(ask="Do you want that?"), "placeholder"),
+    (lambda d: d["clarify"]["what"].update(not_an_intent="do it"), "tidak dikenal"),
+    (lambda d: d["clarify"].update(min_confidence=2), "min_confidence"),
 ])
 def test_invalid_dialogue_section_is_rejected(book, mutate, needle):
     with pytest.raises(ReplyConfigError, match=needle):
@@ -583,4 +587,33 @@ def test_payment_issue_answers_then_offers_agent(dbook, book):
 def test_plural_digit_words_from_asr():
     assert spoken_number("invoice for order one two three four fives") == "12345"
     assert spoken_number("one two six sixes") == "1266"
+
+
+def test_unsure_intent_is_confirmed_first(dbook, book):
+    dlg = new(dbook, book)
+    r = turn(dlg, book, "I want a refund for an order 98765")
+    assert r["dialogue"]["step"] == "clarify" and "request a refund" in r["reply"]
+    r = turn(dlg, book, "yes")  # nomor dari kalimat awal tetap dipakai
+    assert r["intent"] == "get_refund" and r["dialogue"]["step"] == "readback" and dlg.pending["number"] == "98765"
+
+
+def test_unsure_intent_no_lists_topics(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "I want a refund for an order 98765")
+    assert turn(dlg, book, "no")["dialogue"]["step"] == "fallback_choices"
+
+
+def test_agent_offer_has_buttons(dbook, book):
+    dlg = new(dbook, book)
+    r = turn(dlg, book, "my payment failed")
+    assert r["input"] == {"kind": "agent"} and r["reply"].split("\n")[-1] == RAW["dialogue"]["offer_agent"]["ask"]
+    r = dlg.respond_typed("yes")
+    assert r["handoff"] == {"demo": True} and r["text_final"] == "Connect me to an agent"
+
+
+def test_another_order_at_email_step_asks_number(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "I need a copy of my invoice", "it is 4 8 2 1 3", "yes")
+    dlg.respond_typed(PHONE)
+    assert turn(dlg, book, "for another order")["dialogue"]["step"] == "ask_number"
 
