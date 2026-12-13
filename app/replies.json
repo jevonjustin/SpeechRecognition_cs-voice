@@ -26,13 +26,13 @@
       "reply": "Our refund policy in short:\n- Return most items within thirty days of delivery.\n- Items must be unused and in their original packaging.\n- Personal care products and gift cards can't be returned.\n- The refund goes to your original payment method after we receive the item.\nThe full policy is in the Help Center under Returns and Refunds."
     },
     "complaint": {
-      "reply": "I'm really sorry about your experience. You can file a complaint through the Contact Us form in the Help Center. Please describe what happened and add your order number and any photos, so our team can sort it out quickly."
+      "reply": "I'm really sorry about your experience. To file a complaint:\n- Open the Contact Us form in the Help Center.\n- Describe what happened.\n- Add your order number and any photos, so our team can sort it out quickly."
     },
     "contact_customer_service": {
       "reply": "You can reach our customer service team here:\n- Live chat in the Help Center.\n- Email through the Contact Us page.\n- Phone, with the number and opening hours on the Contact Us page."
     },
     "contact_human_agent": {
-      "reply": "To talk to a person, open the Contact Us page in the Help Center and choose live chat or phone, where a customer service agent can help you."
+      "reply": "To talk to a person:\n- Open the Contact Us page in the Help Center.\n- Choose live chat or phone to reach a customer service agent."
     },
     "create_account": {
       "reply": "To create an account:\n- Select Sign Up at the top of the page.\n- Enter your name, email address, and a password.\n- Open the confirmation link we email you.\nFor your security, passwords are never entered in this chat."
@@ -337,7 +337,7 @@
     "clarify": {
       "_about": "Confidence di bawah ambang tapi tebakan teratas >= min_confidence: Kiko bertanya dulu (yes -> diproses sebagai intent itu, no -> pilihan topik). what = frasa per intent.",
       "ask": "Sorry, I'm not completely sure. Do you want to {what}?",
-      "min_confidence": 0.3,
+      "min_confidence": 0.45,
       "what": {
         "cancel_order": "cancel an order",
         "change_order": "change the items in an order",
