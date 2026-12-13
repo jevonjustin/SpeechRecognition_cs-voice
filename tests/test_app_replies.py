@@ -230,13 +230,19 @@ def test_low_confidence_asks_to_rephrase_with_two_examples():
 
 
 # ------------------------------------------------------------------ smalltalk (aturan sebelum classifier)
+def _smalltalk_replies(kind):
+    """Balasan utama + variasi (Kiko memilih acak salah satunya)."""
+    e = RAW["smalltalk"][kind]
+    return [e["reply"], *e.get("variants", [])]
+
+
 @pytest.mark.parametrize("kind,phrase", [(k, ph) for k in SMALLTALK for ph in RAW["smalltalk"][k]["phrases"]])
 def test_every_smalltalk_phrase_matches_without_classifier(book, kind, phrase):
     clf = fake("track_order", 0.99)
     r = build_reply(phrase, clf, book, threshold=0.8)
     assert clf.calls == []
     assert r["smalltalk"] == kind and r["intent"] == f"smalltalk_{kind}"
-    assert r["template_id"] == f"smalltalk.{kind}" and r["reply"] == RAW["smalltalk"][kind]["reply"]
+    assert r["template_id"] == f"smalltalk.{kind}" and r["reply"] in _smalltalk_replies(kind)
     assert r["classified"] is False and r["confidence"] is None and r["fallback"] is None
 
 
@@ -266,7 +272,17 @@ def test_smalltalk_combinations(book, text, kind):
     clf = fake("track_order", 0.99)
     r = build_reply(text, clf, book, threshold=0.8)
     assert clf.calls == [] and r["smalltalk"] == kind and r["intent"] == f"smalltalk_{kind}"
-    assert r["reply"] == RAW["smalltalk"][kind]["reply"]
+    assert r["reply"] in _smalltalk_replies(kind)
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("how are you", "how_are_you"), ("Hi, how are you?", "how_are_you"), ("mm hi how are you", "how_are_you"),
+    ("Alright, how are you?", "how_are_you"), ("Hey Kiko!", "greeting"), ("how are you bye", "goodbye"),
+])
+def test_smalltalk_how_are_you_and_lead_fillers(book, text, kind):
+    clf = fake("track_order", 0.99)
+    r = build_reply(text, clf, book, threshold=0.8)
+    assert clf.calls == [] and r["smalltalk"] == kind and r["reply"] in _smalltalk_replies(kind)
 
 
 def test_smalltalk_word_limit_is_six(book):

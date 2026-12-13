@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parents[1]
 K2_ART = ROOT / "artifacts" / "asr" / "k2" / "run" / "artifacts"
 MODEL_DIRS = {"finetuned": K2_ART / "ct2_model", "baseline": K2_ART / "ct2_baseline"}
 HOST = "127.0.0.1"
+# int8 (default, sama seperti evaluasi) | int8_float32 | float32. Ganti lewat env var ASR_COMPUTE_TYPE.
+COMPUTE_TYPE = os.environ.get("ASR_COMPUTE_TYPE", "int8")
 # Sama dengan FRIEND/start_server.py (backend/single_model/max_clients/max_connection_time).
 SERVER_RUN_ARGS = {"backend": "faster_whisper", "max_clients": 1, "max_connection_time": 3600}
 
@@ -251,7 +253,7 @@ def build(cfg: dict):
         device = "cuda" if torch.cuda.is_available() else "cpu"
         if device != "cpu":
             raise RuntimeError("CUDA terdeteksi; server ini harus CPU (CUDA_VISIBLE_DEVICES='')")
-        InstrumentedClient.SINGLE_MODEL = load_transcriber(model_ref, "int8", device)
+        InstrumentedClient.SINGLE_MODEL = load_transcriber(model_ref, COMPUTE_TYPE, device)
 
     return InstrumentedClient, effective_kwargs(), preload
 
@@ -327,11 +329,11 @@ def main(argv=None) -> int:
     header = {"type": "header", "t": time.perf_counter(), "pid": os.getpid(), "model": model, "model_arg": args.model,
               "port": args.port, "preset": args.preset, "cpu_threads": args.cpu_threads,
               "cpu_threads_effective_note": "None -> WhisperModel default 0 (ctranslate2 memilih)",
-              "single_model": args.single_model, "lazy_load": args.lazy_load, "compute_type": "int8",
+              "single_model": args.single_model, "lazy_load": args.lazy_load, "compute_type": COMPUTE_TYPE,
               "effective_transcribe_kwargs": eff, "run_args": {**SERVER_RUN_ARGS, "single_model": args.single_model}}
     print("asr_server effective transcribe kwargs:\n" + json.dumps(eff, indent=1, default=str), flush=True)
     log.write(header)
-    print(f"asr_server: model={args.model} dir={model} port={args.port} preset={args.preset} "
+    print(f"asr_server: model={args.model} dir={model} port={args.port} preset={args.preset} compute_type={COMPUTE_TYPE} "
           f"cpu_threads={args.cpu_threads} single_model={args.single_model} pid={os.getpid()}", flush=True)
 
     if args.single_model and not args.lazy_load:

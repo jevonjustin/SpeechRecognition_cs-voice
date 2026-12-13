@@ -17,6 +17,7 @@ Alur satu giliran (build_reply):
 from __future__ import annotations
 
 import json
+import random
 import re
 import string
 import sys
@@ -31,10 +32,10 @@ sys.path.insert(0, str(ROOT / "eval_cs"))
 from common import text_norm
 
 FALLBACKS = ("low_confidence", "empty_input", "error")
-SMALLTALK = ("greeting", "thanks", "goodbye")
+SMALLTALK = ("greeting", "how_are_you", "thanks", "goodbye")
 SMALLTALK_MAX_WORDS = 4          # panjang maksimal SATU frasa di replies.json
 SMALLTALK_COMBO_MAX_WORDS = 6    # giliran boleh berupa gabungan frasa, total maksimal 6 kata
-SMALLTALK_PRIORITY = ("goodbye", "thanks", "greeting")  # ada goodbye -> goodbye; ada thanks -> thanks
+SMALLTALK_PRIORITY = ("goodbye", "thanks", "how_are_you", "greeting")  # ada goodbye -> goodbye; ada thanks -> thanks
 INTENT_MAX_WORDS = 40  # template intent: jawaban FAQ 1-2 kalimat
 NUMBER_MIN_DIGITS = 4
 # Satu kata yang dianggap tidak bermakna (setelah text_norm): pengisi/backchannel dan halusinasi Whisper yang umum
@@ -42,6 +43,9 @@ NUMBER_MIN_DIGITS = 4
 # "hello") tetap diklasifikasi dan bisa jatuh ke low_confidence.
 FILLER_WORDS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mhm", "mmm", "ah", "ahh", "er", "erm",
                           "eh", "oh", "huh", "you"})
+# Kata pembuka yang diabaikan di AWAL giliran sebelum mencocokkan smalltalk: "mm hi how are you", "alright how are you"
+SMALLTALK_LEAD_FILLERS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "ah", "ahh", "er", "erm", "eh",
+                                    "oh", "well", "so", "alright", "okay", "ok"})
 # Deretan digit yang boleh dipisah spasi, koma, atau tanda hubung: "48213", "4 8 2 1 3", "1, 2, 5", "48-213".
 _NUMBER_RUN = re.compile(r"\d(?:[ \t,\-]*\d)*")
 
@@ -99,7 +103,10 @@ class ReplyBook:
     def match_smalltalk(self, tn: str) -> str | None:
         """Jenis smalltalk bila seluruh text_norm (<= 6 kata) tersusun dari frasa di daftar, selain itu None.
         Gabungan: ada frasa goodbye -> goodbye; ada thanks (tanpa goodbye) -> thanks; selain itu greeting."""
-        segs = self.smalltalk_segments(tn)
+        w = tn.split()
+        while w and w[0] in SMALLTALK_LEAD_FILLERS and len(w) > 1:
+            w = w[1:]
+        segs = self.smalltalk_segments(" ".join(w))
         if not segs:
             return None
         kinds = {k for _ph, k in segs}
@@ -154,10 +161,13 @@ class ReplyBook:
                 return
             allowed = {"reply", "reply_with_number"} if allow_number else {"reply"}
             if phrases:
-                allowed = allowed | {"phrases"}
+                allowed = allowed | {"phrases", "variants"}
+                var = entry.get("variants", [])
+                if not isinstance(var, list) or not all(isinstance(v, str) and v.strip() for v in var):
+                    p.append(f"{where}.variants: harus daftar teks tidak kosong")
             for k in sorted(set(entry) - allowed):
                 p.append(f"{where}: kunci tidak dikenal '{k}' (boleh: {', '.join(sorted(allowed))})")
-            for k in sorted((allowed - {"phrases"}) & set(entry)):
+            for k in sorted((allowed - {"phrases", "variants"}) & set(entry)):
                 tpl = entry[k]
                 if not isinstance(tpl, str) or not tpl.strip():
                     p.append(f"{where}.{k}: harus teks tidak kosong")
@@ -257,7 +267,7 @@ def build_reply(text: str, classify, book: ReplyBook, threshold: float, echo_num
     kind = book.match_smalltalk(tn)
     if kind is not None:  # aturan basa-basi SEBELUM classifier; tidak dihitung sebagai prediksi RoBERTa
         out.update(intent=f"smalltalk_{kind}", smalltalk=kind, template_id=f"smalltalk.{kind}",
-                   reply=book.smalltalk[kind]["reply"])
+                   reply=random.choice([book.smalltalk[kind]["reply"], *book.smalltalk[kind].get("variants", [])]))
         return out
     if is_meaningless(tn):
         return fb("empty_input")

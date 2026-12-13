@@ -37,6 +37,7 @@ import numpy as np
 
 from streaming_client import CLIENT_OPTIONS, TurnSession
 
+from .textfilter import clean_asr_text
 from .audio import SAMPLE_RATE, BrowserSource, MicSource, SourceError, WavSource
 
 STATES = ("loading", "ready", "listening", "finalizing", "stopped", "error")
@@ -378,6 +379,9 @@ class Engine:
             return a0_holder["a0"] if a0_holder["a0"] is not None else (src.t_audio0 if src is not None else None)
 
         def on_partial(text, _info):
+            text = clean_asr_text(text)
+            if not text:
+                return  # partial halusinasi: jangan tampilkan
             t = next((x for x in reversed(sess.turns) if x.status == "open" and x.t_endpoint is None), None)
             if t is None:
                 return
@@ -389,6 +393,10 @@ class Engine:
             pub(evt)
 
         def on_final(text, info):
+            raw = text
+            text = clean_asr_text(text)
+            if raw and not text:
+                self.bus.log({"type": "hallucination_dropped", "session": sidx, "turn": info["index"], "text": raw})
             pub({"type": "final", "session": sidx, "turn": info["index"], "text": text, "status": info["status"],
                  "final_trigger": info["final_trigger"], "latency": self._latency(info, a0())})
             if self.intent is not None:
@@ -396,9 +404,12 @@ class Engine:
                 intent_jobs.append(self._intent_pool.submit(self._intent_job, sidx, text, info, a0(), dialog))
 
         try:
-            sess = TurnSession(self.asr_url, dict(CLIENT_OPTIONS), endpoint_silence_s=self.endpoint_silence_s,
+            app_options = {**CLIENT_OPTIONS, "no_speech_thresh": 0.35}  # default 0.45; lebih kecil = lebih ketat
+            sess = TurnSession(self.asr_url, app_options, endpoint_silence_s=self.endpoint_silence_s,
                                final_wait_s=self.final_wait_s, vad=self.vad, on_partial=on_partial,
-                               on_final=on_final)
+                               on_final=on_final,
+                               vad_threshold=0.6,   # default 0.5: suara pelan/berisik tidak langsung dianggap ucapan
+                               min_speech_s=0.3)    # default 0.25; 0.4 terlalu ketat untuk "hi"
             ready_s = sess.connect()
             if wav is not None:
                 src = WavSource(wav, tail_silence_s=self.endpoint_silence_s + self.final_wait_s + 0.5)

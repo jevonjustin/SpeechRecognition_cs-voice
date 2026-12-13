@@ -15,6 +15,14 @@ token yang sudah muncul, merusak angka/kata berulang yang sah).
 """
 from __future__ import annotations
 
+# --- Kiko (aplikasi live) -------------------------------------------------------------------------
+# Kosakata toko online untuk Whisper. Pendek saja: prompt panjang malah bisa "dibacakan" saat hening.
+CS_PROMPT = ("Customer service for an online store: order, order number, track, tracking, delivery, shipping, "
+             "invoice, refund, cancel, payment, account, password, complaint, human agent.")
+CS_HOTWORDS = "order track invoice refund cancel shipping delivery payment account password complaint agent"
+# VAD server lebih ketat (default WhisperLive hanya {"threshold": 0.5})
+KIKO_VAD = {"threshold": 0.6, "min_speech_duration_ms": 250, "min_silence_duration_ms": 500, "speech_pad_ms": 200}
+
 PRESETS: dict[str, dict] = {
     "whisperlive_default": {},
     "k3like": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False},
@@ -23,6 +31,18 @@ PRESETS: dict[str, dict] = {
     "guard_fallback": {"beam_size": 3, "temperature": [0.0, 0.2], "best_of": 1,
                        "compression_ratio_threshold": 2.4, "log_prob_threshold": -1.0,
                        "condition_on_previous_text": False},
+    # Kiko live app: guard_ngram + kosakata domain + VAD/ambang lebih ketat. TIDAK dipakai evaluasi WER.
+    "kiko_app": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False,
+                 "no_repeat_ngram_size": 4,
+                 "initial_prompt": CS_PROMPT,
+                 "vad_parameters": KIKO_VAD,
+                 "no_speech_threshold": 0.5, "log_prob_threshold": -1.0},
+    # Varian untuk dibandingkan: hotwords alih-alih initial_prompt
+    "kiko_hotwords": {"beam_size": 3, "temperature": 0.0, "condition_on_previous_text": False,
+                      "no_repeat_ngram_size": 4,
+                      "hotwords": CS_HOTWORDS,
+                      "vad_parameters": KIKO_VAD,
+                      "no_speech_threshold": 0.5, "log_prob_threshold": -1.0},
 }
 
 # Argumen yang diteruskan backend ke transcribe() (backend/faster_whisper_backend.py:254-262) dan asalnya.

@@ -105,18 +105,32 @@
   "smalltalk": {
     "greeting": {
       "phrases": ["hello", "hi", "hey", "hello there", "hi there", "hey there", "good morning", "good afternoon",
-                  "good evening", "hello good morning", "hi good morning", "hello good afternoon", "hello good evening"],
-      "reply": "Hello, welcome to our customer service. You can ask about orders, refunds, invoices, or your account, for example \"I want to track my order\" or \"I need a copy of my invoice\"."
+                  "good evening", "hello good morning", "hi good morning", "hello good afternoon", "hello good evening",
+                  "hi kiko", "hello kiko", "hey kiko"],
+      "reply": "Hello, welcome to our customer service. You can ask about orders, refunds, invoices, or your account, for example \"I want to track my order\" or \"I need a copy of my invoice\".",
+      "variants": ["Hi there! I'm Kiko. I can help with your orders, refunds, invoices, or account. What do you need today?",
+                   "Hey! Good to hear from you. Tell me what you need, for example \"track my order\" or \"I want a refund\"."]
+    },
+    "how_are_you": {
+      "phrases": ["how are you", "how are you doing", "how are you today", "how is it going", "hows it going",
+                  "how do you do", "whats up", "how have you been", "are you okay"],
+      "reply": "I'm doing great, thanks for asking! How can I help you today, maybe with an order, a refund, or your account?",
+      "variants": ["All good here, thank you! What can I help you with today?",
+                   "I'm great, thanks! Is there something I can help you with, like tracking an order or getting an invoice?"]
     },
     "thanks": {
       "phrases": ["thank you", "thanks", "thank you very much", "thank you so much", "thanks a lot", "many thanks",
                   "ok thank you", "okay thank you", "ok thanks", "okay thanks", "great thanks", "great thank you"],
-      "reply": "You're welcome. If you need help with anything else, just say what you need."
+      "reply": "You're welcome. If you need help with anything else, just say what you need.",
+      "variants": ["Happy to help! Anything else I can do for you?",
+                   "No problem at all. Just let me know if you need anything else."]
     },
     "goodbye": {
       "phrases": ["bye", "goodbye", "good bye", "bye bye", "see you", "see you later", "thats all", "that is all",
                   "thats all thanks", "thats all thank you", "no thats all", "have a nice day", "have a good day"],
-      "reply": "Thank you for contacting our store. Have a great day."
+      "reply": "Thank you for contacting our store. Have a great day.",
+      "variants": ["Goodbye, and thanks for chatting with Kiko!",
+                   "Take care, and have a lovely day."]
     }
   },
   "dialogue": {
