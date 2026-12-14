@@ -95,9 +95,12 @@ class TurnEvent:
 class Endpointer:
     """Mesin keadaan giliran bicara di atas keputusan per jendela."""
 
-    def __init__(self, vad, endpoint_silence_s: float = 0.8, min_speech_s: float = 0.25):
+    def __init__(self, vad, endpoint_silence_s: float = 0.8, min_speech_s: float = 0.25, hold_s: float = 0.0,
+                 hold_fn=None):
         self.vad = vad
         self.T = endpoint_silence_s
+        # hold_fn() True (mis. kalimat partial menggantung) -> hening akhir giliran T + hold_s; default mati
+        self.hold_s, self.hold_fn = hold_s, hold_fn
         self.min_speech_s = min_speech_s
         self.buf = np.zeros(0, dtype=np.float32)
         self.n_windows = 0
@@ -125,13 +128,16 @@ class Endpointer:
                 if not self.in_turn and t1 - self.cand_start >= self.min_speech_s:
                     self.in_turn = True
                     events.append(TurnEvent("start", self.cand_start))
-            elif self.cand_start is not None and t1 - self.last_speech_end >= self.T - 1e-9:
+            elif self.cand_start is not None and t1 - self.last_speech_end >= self._silence_s() - 1e-9:
                 if self.in_turn:
                     events.append(TurnEvent("end", self.cand_start, self.last_speech_end,
-                                            self.last_speech_end + self.T))
+                                            self.last_speech_end + self._silence_s()))
                 self.cand_start = self.last_speech_end = None
                 self.in_turn = False
         return events
+
+    def _silence_s(self) -> float:
+        return self.T + (self.hold_s if self.hold_s and self.hold_fn is not None and self.hold_fn() else 0.0)
 
     def force_end(self, now_s: float) -> TurnEvent | None:
         """Tutup giliran yang masih terbuka (akhir aliran)."""

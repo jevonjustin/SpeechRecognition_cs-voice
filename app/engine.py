@@ -38,6 +38,7 @@ import numpy as np
 from streaming_client import CLIENT_OPTIONS, TurnSession
 
 from .audio import SAMPLE_RATE, BrowserSource, MicSource, SourceError, WavSource
+from .itn import normalize as itn_normalize
 from .textfilter import clean_asr_text
 
 STATES = ("loading", "ready", "listening", "finalizing", "stopped", "error")
@@ -111,6 +112,13 @@ class EventBus:
                 self._logf = None
 
 
+# Kata terakhir partial yang menandakan kalimat belum selesai ("i want ...", "my order number is ..."): endpoint
+# menunggu endpoint_hold_s lebih lama supaya jeda di tengah kalimat tidak memotong giliran.
+HOLD_WORDS = frozenset({"a", "an", "the", "my", "your", "i", "im", "to", "and", "or", "but", "for", "of", "with",
+                        "about", "want", "need", "like", "is", "am", "are", "was", "can", "could", "would", "please",
+                        "number", "um", "uh"})
+
+
 def _r(x, n=3):
     return None if x is None else round(float(x), n)
 
@@ -121,10 +129,11 @@ class Engine:
                  input_wavs: list[Path] | None = None, mic_device=None, save_audio: bool = False,
                  audio_dir: Path | None = None, run_tag: str = "", versions: dict | None = None, intent=None,
                  source: str = "mic", hosting: bool = False, lock_idle_s: float = 180.0, dialogue_book=None,
-                 idle_end_s: float = 0.0):
+                 idle_end_s: float = 0.0, endpoint_hold_s: float = 0.0):
         self.server, self.bus = server, bus
         self.model, self.preset, self.asr_url = model, preset, asr_url
         self.endpoint_silence_s, self.final_wait_s, self.vad = endpoint_silence_s, final_wait_s, vad
+        self.endpoint_hold_s = endpoint_hold_s  # tambahan hening bila partial berakhir dengan kata gantung
         self.input_wavs = [Path(p) for p in (input_wavs or [])]
         self.mic_device = mic_device
         self.save_audio, self.audio_dir, self.run_tag = save_audio, audio_dir, run_tag
@@ -166,7 +175,8 @@ class Engine:
     # ------------------------------------------------------------------ status
     def config_event(self) -> dict:
         return {"type": "config", "model": self.model, "preset": self.preset, "asr_url": self.asr_url,
-                "endpoint_silence_s": self.endpoint_silence_s, "final_wait_s": self.final_wait_s, "vad": self.vad,
+                "endpoint_silence_s": self.endpoint_silence_s, "endpoint_hold_s": self.endpoint_hold_s,
+                "final_wait_s": self.final_wait_s, "vad": self.vad,
                 "source": self.source, "hosting": self.hosting, "lock_idle_s": self.lock_idle_s,
                 "idle_end_s": self.idle_end_s,
                 "dialogue": self.dialogue_book.config() if self.dialogue_book is not None else None,
@@ -423,9 +433,14 @@ class Engine:
 
         def on_final(text, info):
             raw = text
-            text = clean_asr_text(text)
+            ss, se = info.get("speech_start_s"), info.get("speech_end_s")
+            text = clean_asr_text(text, speech_s=se - ss if ss is not None and se is not None else None)
             if raw and not text:
                 self.bus.log({"type": "hallucination_dropped", "session": sidx, "turn": info["index"], "text": raw})
+            norm = itn_normalize(text)  # angka lisan -> digit, "e mail" -> email (app/itn.py)
+            if norm != text:
+                self.bus.log({"type": "itn", "session": sidx, "turn": info["index"], "before": text, "after": norm})
+                text = norm
             pub({"type": "final", "session": sidx, "turn": info["index"], "text": text, "status": info["status"],
                  "final_trigger": info["final_trigger"], "latency": self._latency(info, a0())})
             if self.intent is not None:
@@ -438,7 +453,9 @@ class Engine:
                                final_wait_s=self.final_wait_s, vad=self.vad, on_partial=on_partial,
                                on_final=on_final,
                                vad_threshold=0.6,   # default 0.5: suara pelan/berisik tidak langsung dianggap ucapan
-                               min_speech_s=0.3)    # default 0.25; 0.4 terlalu ketat untuk "hi"
+                               min_speech_s=0.3,    # default 0.25; 0.4 terlalu ketat untuk "hi"
+                               # kalimat yang menggantung ("i want ...", "my order number is ...") ditunggu lebih lama
+                               endpoint_hold_s=self.endpoint_hold_s, hold_words=HOLD_WORDS)
             ready_s = sess.connect()
             if wav is not None:
                 src = WavSource(wav, tail_silence_s=self.endpoint_silence_s + self.final_wait_s + 0.5)
@@ -589,6 +606,8 @@ class Engine:
             book = self.intent.book
             r = {"text_final": text, "reply": book.fallbacks["error"]["reply"], "template_id": "fallbacks.error",
                  "fallback": "error", "error": f"{type(e).__name__}: {e}"}
+        r["final_status"] = info.get("status")  # final_timeout + teks kosong = masalah server, bukan user
+        r["asr_avg_logprob"] = (info.get("extra") or {}).get("avg_logprob")  # keyakinan ASR (None: server lama)
         if dialog is not None:  # percakapan lanjutan demo; gagal -> balasan satu giliran tetap dikirim
             try:
                 r = dialog.respond(text, r)
@@ -596,7 +615,6 @@ class Engine:
                 r["dialogue_error"] = f"{type(e).__name__}: {e}"
         t_reply = time.perf_counter()
         se, tf = info.get("speech_end_s"), info.get("t_final")
-        r["final_status"] = info.get("status")
         r["intent_wait_ms"] = _r((t_job - tf) * 1000) if tf is not None else None
         r["reply_build_ms"] = _r((t_reply - t_job) * 1000)
         r["final_s"] = _r(tf - (a0 + se)) if (tf is not None and se is not None and a0 is not None) else None

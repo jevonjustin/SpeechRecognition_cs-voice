@@ -257,7 +257,8 @@ def serve(args) -> int:
                     final_wait_s=args.final_wait_s, vad=args.vad, input_wavs=wavs, mic_device=args.device,
                     save_audio=args.save_audio, audio_dir=logs / "audio", run_tag=tag, versions=_versions(ROOT),
                     intent=intent, source=args.source, hosting=args.hosting, lock_idle_s=args.lock_idle_s,
-                    dialogue_book=dialogue_book, idle_end_s=args.idle_end_s)
+                    dialogue_book=dialogue_book, idle_end_s=args.idle_end_s,
+                    endpoint_hold_s=args.endpoint_hold_s)
     bus.publish({"type": "app_start", "tag": tag, "args": vars(args), "session_log": str(session_log),
                  "public_url": getattr(args, "public_url", None)})  # --public-url: hanya dicatat (dokumentasi)
     bus.publish(engine.config_event())

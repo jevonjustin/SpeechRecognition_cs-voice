@@ -6,7 +6,8 @@ sehingga logika balasan bisa diuji unit tanpa model.
 Alur satu giliran (build_reply):
   teks final -> text_norm (eval_cs/common.text_norm, normalisasi yang sama dengan evaluasi intent)
     kosong                               -> fallback empty_input (tidak diklasifikasi)
-    <= 4 kata dan sama persis dengan frasa smalltalk (greeting/thanks/goodbye) di replies.json
+    <= 6 kata yang tersusun dari frasa smalltalk (greeting/thanks/goodbye) di replies.json, juga setelah salah dengar
+    umum dikoreksi ("thats all tanks")
                                          -> smalltalk.<jenis>, intent "smalltalk_<jenis>" (aturan, BUKAN prediksi RoBERTa)
     satu kata tak bermakna               -> fallback empty_input (tidak diklasifikasi)
     classify(text_norm) gagal (exception) -> fallback error
@@ -16,6 +17,7 @@ Alur satu giliran (build_reply):
 """
 from __future__ import annotations
 
+import difflib
 import json
 import random
 import re
@@ -31,13 +33,14 @@ LABEL_MAPPING = ROOT / "artifacts" / "roberta-base-gpu" / "label_mapping.json"  
 sys.path.insert(0, str(ROOT / "eval_cs"))
 from common import text_norm
 
+from .itn import NUMBER_MIN_DIGITS, is_number_length
+
 FALLBACKS = ("low_confidence", "empty_input", "error")
 SMALLTALK = ("greeting", "how_are_you", "thanks", "goodbye")
 SMALLTALK_MAX_WORDS = 4          # panjang maksimal SATU frasa di replies.json
 SMALLTALK_COMBO_MAX_WORDS = 6    # giliran boleh berupa gabungan frasa, total maksimal 6 kata
 SMALLTALK_PRIORITY = ("goodbye", "thanks", "how_are_you", "greeting")  # ada goodbye -> goodbye; ada thanks -> thanks
 INTENT_MAX_WORDS = 60  # template intent: jawaban FAQ singkat (kalimat atau langkah "- ")
-NUMBER_MIN_DIGITS = 4
 # Satu kata yang dianggap tidak bermakna (setelah text_norm): pengisi/backchannel dan halusinasi Whisper yang umum
 # pada hening ("you"). Selain daftar ini: kata < 3 huruf atau hanya angka. Kata tunggal lain (mis. "refund",
 # "hello") tetap diklasifikasi dan bisa jatuh ke low_confidence.
@@ -47,6 +50,11 @@ FILLER_WORDS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mhm", "m
 # "no thank you" (jawaban untuk "anything else?")
 SMALLTALK_LEAD_FILLERS = frozenset({"uh", "uhh", "um", "umm", "hmm", "hm", "mm", "mmm", "ah", "ahh", "er", "erm", "eh",
                                     "oh", "well", "so", "alright", "okay", "ok", "no", "nope"})
+# Salah dengar ASR untuk kata basa-basi ("that's all, thanks" -> "thats all tanks/things/pangs"). Hanya dipakai saat
+# mencocokkan smalltalk (seluruh giliran harus tersusun dari frasa smalltalk), jadi tidak mengubah kalimat lain.
+SMALLTALK_SOUNDALIKE = {"tanks": "thanks", "thanx": "thanks", "thx": "thanks", "things": "thanks", "pangs": "thanks",
+                        "thinks": "thanks", "thang": "thank", "bai": "bye", "by": "bye"}
+SMALLTALK_FUZZY_CUTOFF = 0.8  # kata lain yang mirip kata smalltalk ("hallo" ~ "hello", "thenks" ~ "thanks")
 # Deretan digit yang boleh dipisah spasi, koma, atau tanda hubung: "48213", "4 8 2 1 3", "1, 2, 5", "48-213".
 _NUMBER_RUN = re.compile(r"\d(?:[ \t,\-]*\d)*")
 
@@ -82,6 +90,7 @@ class ReplyBook:
         self.number_intents = sorted(k for k, v in self.intents.items() if "reply_with_number" in v)
         # frasa (sudah text_norm) -> jenis smalltalk
         self.smalltalk_phrases = {text_norm(ph): kind for kind in SMALLTALK for ph in self.smalltalk[kind]["phrases"]}
+        self.smalltalk_vocab = sorted({w for ph in self.smalltalk_phrases for w in ph.split()})
 
     def smalltalk_segments(self, tn: str) -> list[tuple[str, str]] | None:
         """Pecah text_norm SELURUHNYA menjadi frasa smalltalk (segmen sesedikit mungkin; seri -> pecahan pertama
@@ -101,13 +110,25 @@ class ReplyBook:
                     best[j] = best[i] + [(ph, kind)]
         return best[len(w)]
 
+    def smalltalk_word(self, w: str) -> str:
+        """Kata dari ASR -> kata smalltalk terdekat bila salah dengar umum atau sangat mirip, selain itu apa adanya."""
+        if w in SMALLTALK_SOUNDALIKE:
+            return SMALLTALK_SOUNDALIKE[w]
+        if len(w) < 4 or w in self.smalltalk_vocab:
+            return w
+        near = difflib.get_close_matches(w, self.smalltalk_vocab, n=1, cutoff=SMALLTALK_FUZZY_CUTOFF)
+        return near[0] if near else w
+
     def match_smalltalk(self, tn: str) -> str | None:
-        """Jenis smalltalk bila seluruh text_norm (<= 6 kata) tersusun dari frasa di daftar, selain itu None.
-        Gabungan: ada frasa goodbye -> goodbye; ada thanks (tanpa goodbye) -> thanks; selain itu greeting."""
+        """Jenis smalltalk bila seluruh text_norm (<= 6 kata) tersusun dari frasa di daftar, selain itu None. Kata
+        yang salah dengar ("thats all tanks") dicocokkan ke kata smalltalk terdekat dulu. Gabungan: ada frasa goodbye
+        -> goodbye; ada thanks (tanpa goodbye) -> thanks; selain itu greeting."""
         w = tn.split()
         while w and w[0] in SMALLTALK_LEAD_FILLERS and len(w) > 1:
             w = w[1:]
         segs = self.smalltalk_segments(" ".join(w))
+        if not segs and len(w) <= SMALLTALK_COMBO_MAX_WORDS:
+            segs = self.smalltalk_segments(" ".join(self.smalltalk_word(x) for x in w))
         if not segs:
             return None
         kinds = {k for _ph, k in segs}
@@ -232,14 +253,16 @@ def is_meaningless(tn: str) -> bool:
 
 
 def extract_number(text: str, min_digits: int = NUMBER_MIN_DIGITS) -> str | None:
-    """Deretan digit terpanjang (pemisah spasi/koma/tanda hubung digabung) dengan >= min_digits digit, atau None.
+    """Deretan digit terpanjang (pemisah spasi/koma/tanda hubung digabung) dengan min_digits..NUMBER_MAX_DIGITS
+    digit, atau None. Deretan yang lebih panjang (Whisper melantur: "satu balasan berisi nomor 160 digit") diabaikan.
 
-    Hanya digit; angka yang ditulis sebagai kata ("two one three") tidak dikenali.
+    Hanya digit; angka yang ditulis sebagai kata ("two one three") tidak dikenali (aplikasi live mengubahnya ke digit
+    lebih dulu di app/itn.py).
     """
     best = None
     for m in _NUMBER_RUN.finditer(text or ""):
         digits = re.sub(r"\D", "", m.group(0))
-        if len(digits) >= min_digits and (best is None or len(digits) > len(best)):
+        if is_number_length(digits, min_digits) and (best is None or len(digits) > len(best)):
             best = digits
     return best
 

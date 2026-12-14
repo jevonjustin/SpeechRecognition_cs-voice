@@ -35,6 +35,14 @@ kotak: phone, address, order_number); ketikan masuk lewat respond_typed. Nomor p
 diucapkan (tanpa baca ulang: angkanya terlihat di layar). contact_human_agent -> simulasi agen. Gagal paham beruntun
 (low_confidence/empty_input): ke-2 -> Kiko memberi pilihan topik, ke-3 -> menawarkan agen. goodbye -> sesi berakhir.
 
+Aturan percakapan di atas intent (dialogue.conversation di replies.json): "never mind" membatalkan langkah, "repeat
+that" mengulang balasan terakhir, "what can you do" menjelaskan topik; pertanyaan sampingan (FAQ/basa-basi) di tengah
+langkah dijawab lalu Kiko kembali ke pertanyaan yang tertunda; kalimat kesal/kasar dijawab dengan maaf dan, bila Kiko
+juga tidak paham atau sudah kedua kalinya, agen langsung ditawarkan; model yakin tapi kalimat tanpa satu pun kata toko
+-> di luar layanan; pengingat "ketik di kotak" ke-3 menawarkan agen. Teks final kosong karena server ASR timeout
+(final_timeout) tidak dihitung gagal paham; ASR ragu (avg_logprob rendah) + model ragu -> minta diulang tanpa
+menebak. Baca ulang dan konfirmasi aksi juga punya tombol Yes/No (buttons).
+
 Giliran yang intent-nya diambil dari konteks ditandai classified False dan confidence None; hasil build_reply aslinya
 disimpan di dialogue.base untuk audit. Pesanan, nomor HP, dan semua aksi adalah DEMO (tidak ada database).
 """

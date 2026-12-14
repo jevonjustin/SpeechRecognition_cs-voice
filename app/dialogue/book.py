@@ -17,15 +17,26 @@ ACTION_TEXTS = {"confirm": ({"number", "item"}, {"date", "address"}), "confirm_r
                 "done": ({"number"}, {"address"}), "kept": ({"number"}, set())}
 # hanya untuk aksi dengan ask_address: alamat yang diucapkan di permintaan
 HEARD_ADDRESS_TEXTS = {"confirm_heard": ({"number", "address"}, {"item", "date"}), "heard_wrong": (set(), set())}
-FALLBACK_TEXTS = {"choices": (set(), set()), "offer_agent": (set(), set())}
+FALLBACK_TEXTS = {"choices": (set(), set()), "offer_agent": (set(), set()), "asr_timeout": (set(), set()),
+                  "unclear": (set(), set())}
 CANCELLED_TEXTS = {"status": ({"number"}, set()), "action": ({"number"}, set())}
 OFFER_AGENT_TEXTS = {"ask": (set(), set()), "declined": (set(), set()), "yes_label": (set(), set()),
                      "no_label": (set(), set())}
 CLARIFY_TEXTS = {"ask": ({"what"}, set()), "ask_two": ({"what", "other"}, set()), "pick_one": (set(), set()),
                  "none_label": (set(), set())}
+CONVERSATION_TEXTS = {k: (set(), set()) for k in ("start_over", "repeat_none", "help", "resume", "type_limit", "calm",
+                                                   "calm_offer_agent", "out_of_scope", "yes_label", "no_label")}
+# start_over/repeat/help: kalimat berisi frasa itu dan selebihnya hanya kata pengisi ("um can you repeat that
+# please"), jadi "help me track my order" tetap permintaan biasa; frustration: di mana saja dalam kalimat
+META_PHRASES = ("start_over", "repeat", "help")
+META_FILLERS = frozenset({"actually", "again", "ah", "can", "could", "hey", "hi", "hmm", "just", "kiko", "me", "no",
+                          "oh", "ok", "okay", "please", "so", "sorry", "uh", "um", "umm", "well", "would", "you"})
+# kata kunci clarify yang terlalu umum untuk menandai kalimat "tentang toko" (tidak ikut domain_words)
+GENERIC_WORDS = frozenset({"another", "back", "call", "cannot", "cant", "happy", "long", "make", "name", "place",
+                           "real", "same", "save", "someone", "talk", "time", "type", "view", "will", "with"})
 INVOICE_TEXTS = {"ask_email": ({"number"}, set()), "email_retry": (set(), set()), "sent": ({"number", "email"}, set())}
 SECTIONS = ("ask_number", "readback", "verify", "order_status", "cancelled_order", "order_actions", "send_invoice",
-            "human_agent", "offer_agent", "clarify", "fallback")
+            "human_agent", "offer_agent", "clarify", "fallback", "conversation")
 
 
 class DialogueBook:
@@ -63,6 +74,14 @@ class DialogueBook:
         self.clarify_what: dict[str, str] = dict(c["what"])
         self.keywords: dict[str, list[str]] = {k: list(v) for k, v in c["keywords"].items()}
         self.conflicts: list[dict] = list(c["conflicts"])
+        cv = data["conversation"]
+        self.conversation: dict[str, str] = {k: cv[k] for k in CONVERSATION_TEXTS}
+        self.phrases: dict[str, list[str]] = {k: list(v) for k, v in cv["phrases"].items()}
+        self.out_of_scope_max: float = float(cv["out_of_scope_max_confidence"])
+        # kata toko: domain_words + semua kata kata kunci clarify ("refund", "invoice", ...)
+        self.domain_words: list[str] = sorted({*cv["domain_words"], *(w for phs in self.keywords.values()
+                                                                       for ph in phs for w in ph.split()
+                                                                       if len(w) >= 4 and w not in GENERIC_WORDS)})
 
     def keyword_intent(self, tn: str, among=None) -> str | None:
         """Intent dari kata kunci terpanjang yang ada di text_norm (frasa utuh). Seri antar intent -> None."""
@@ -88,6 +107,27 @@ class DialogueBook:
                     and not any(word_hit(words, w) for w in c.get("unless", []))):
                 return c["alternative"]
         return None
+
+    def meta(self, tn: str) -> str | None:
+        """ "start_over" / "repeat" / "help" bila kalimatnya frasa itu ditambah kata pengisi saja, selain itu None."""
+        padded = f" {tn} "
+        for kind in META_PHRASES:
+            for ph in self.phrases[kind]:
+                if f" {ph} " in padded and set(padded.replace(f" {ph} ", " ", 1).split()) <= META_FILLERS:
+                    return kind
+        return None
+
+    def frustrated(self, tn: str) -> bool:
+        """Kata kasar atau ungkapan kesal di mana saja dalam kalimat."""
+        padded = f" {tn} "
+        return any(f" {ph} " in padded for ph in self.phrases["frustration"])
+
+    def out_of_scope(self, tn: str, confidence: float | None) -> bool:
+        """Model yakin (di bawah out_of_scope_max_confidence), tapi kalimat >= tiga kata tanpa angka tidak memuat
+        satu pun kata toko: "can you recommend a laptop" -> delivery_options 0.905 padahal di luar layanan."""
+        words = tn.split()
+        return (confidence is not None and confidence < self.out_of_scope_max and len(words) >= 3
+                and not any(w.isdigit() for w in words) and not any(word_hit(words, kw) for kw in self.domain_words))
 
     @classmethod
     def load(cls, path: Path, book: ReplyBook) -> DialogueBook | None:
@@ -156,7 +196,7 @@ class DialogueBook:
         order, actions, agent, fallback = (section("order_status"), section("order_actions"), section("human_agent"),
                                            section("fallback"))
         cancelled, offer_agent, invoice = section("cancelled_order"), section("offer_agent"), section("send_invoice")
-        clarify = section("clarify")
+        clarify, conversation = section("clarify"), section("conversation")
         order_intents = intents("dialogue.order_status", order) if order else []
         if order:
             reps = order.get("replies")
@@ -278,5 +318,24 @@ class DialogueBook:
         if fallback:
             texts("dialogue.fallback", fallback, FALLBACK_TEXTS)
             keys("dialogue.fallback", fallback, set(FALLBACK_TEXTS))
+        if conversation:
+            texts("dialogue.conversation", conversation, CONVERSATION_TEXTS)
+            phs = conversation.get("phrases")
+            if not isinstance(phs, dict) or set(phs) != {*META_PHRASES, "frustration"}:
+                p.append(f"dialogue.conversation.phrases: harus objek dengan kunci {', '.join(META_PHRASES)}, "
+                         f"frustration")
+                phs = {}
+            for k, v in phs.items():
+                if not isinstance(v, list) or not v or not all(isinstance(x, str) and x and x == text_norm(x) for x in v):
+                    p.append(f"dialogue.conversation.phrases.{k}: harus daftar frasa dalam bentuk text_norm")
+            dw = conversation.get("domain_words")
+            if not isinstance(dw, list) or not dw or not all(isinstance(x, str) and re.fullmatch(r"[a-z]+", x)
+                                                             for x in dw):
+                p.append("dialogue.conversation.domain_words: harus daftar kata huruf kecil")
+            mx = conversation.get("out_of_scope_max_confidence")
+            if not isinstance(mx, (int, float)) or isinstance(mx, bool) or not 0 < mx <= 1:
+                p.append("dialogue.conversation.out_of_scope_max_confidence: harus angka di antara 0 dan 1")
+            keys("dialogue.conversation", conversation, {*CONVERSATION_TEXTS, "phrases", "domain_words",
+                                                         "out_of_scope_max_confidence"})
         keys("dialogue", data, set(SECTIONS))
         return p

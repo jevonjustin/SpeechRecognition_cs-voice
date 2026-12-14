@@ -2,7 +2,7 @@
 
 Hook yang ditambahkan di atas perilaku WhisperLive (selebihnya tidak diubah):
   1. websocket proxy (_SendProxy): menambah processed_until_s, window_start_s (awal jendela audio yang didekode,
-     detik aliran) dan decode_ms ke pesan {"uid","segments"}.
+     detik aliran), decode_ms, dan avg_logprob (rata-rata segmen hasil dekode) ke pesan {"uid","segments"}.
   2. get_audio_chunk_for_processing/transcribe_audio/handle_transcription_output: mencatat jendela audio, waktu
      dekode, jumlah segmen, dan menulis log JSONL per langkah dekode.
   3. create_model: salinan backend/faster_whisper_backend.py:138-183 (cabang model lokal saja; tidak pernah
@@ -224,6 +224,9 @@ def build(cfg: dict):
                     self._rec["error"] = err
                 self._proxy.inject = {"processed_until_s": round(be, 3), "window_start_s": round(bs, 3),
                                       "decode_ms": round(dt * 1000, 1)}
+                lps = [x.avg_logprob for x in result or [] if getattr(x, "avg_logprob", None) is not None]
+                if lps:  # keyakinan dekode jendela ini (rata-rata segmen); klien lama mengabaikan field ini
+                    self._proxy.inject["avg_logprob"] = round(sum(lps) / len(lps), 3)
                 if err or result is None or self.language is None:
                     self._write_rec()
 

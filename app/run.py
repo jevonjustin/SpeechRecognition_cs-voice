@@ -23,6 +23,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--preset", choices=list(PRESETS), default="guard_ngram",
                     help="preset decoding asr_server (default guard_ngram = konfigurasi terkunci evaluasi)")
     ap.add_argument("--endpoint-silence-s", type=float, default=0.8, help="hening akhir giliran T (default 0.8)")
+    ap.add_argument("--endpoint-hold-s", type=float, default=0.7,
+                    help="tambahan hening bila partial berakhir dengan kata gantung seperti 'want', 'to', 'my' "
+                         "(default 0.7; 0 = mati, endpoint tetap --endpoint-silence-s)")
     ap.add_argument("--final-wait-s", type=float, default=3.0, help="timeout final setelah endpoint (default 3.0)")
     ap.add_argument("--vad", choices=["silero", "energy"], default="silero", help="VAD endpointing klien")
     ap.add_argument("--input-wav", nargs="+", default=None,

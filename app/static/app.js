@@ -53,17 +53,17 @@
     ask_number: "Say your order number, or type it below",
     ask_number_retry: "Say your order number, or type it below",
     readback_wrong: "Type your order number below, or say it again",
-    readback: "Say yes or no, or type the number below",
-    readback_retry: "Say yes or no, or type the number below",
+    readback: "Say yes or no, tap a button, or type the number below",
+    readback_retry: "Say yes or no, tap a button, or type the number below",
     verify: "Type the last four digits of your phone number",
     verify_retry: "Type the last four digits of your phone number",
     verify_use_keypad: "Type the last four digits of your phone number",
     ask_address: "Type the new delivery address",
     address_retry: "Type the new delivery address",
     address_use_keypad: "Type the new delivery address",
-    confirm_action: "Say yes or no",
+    confirm_action: "Say yes or no, or use the buttons",
     confirm_heard_address: "Say yes, or type the correct address below",
-    offer_action: "Say yes or no",
+    offer_action: "Say yes or no, or use the buttons",
     agent_offer: "Say yes or no, or use the buttons",
     clarify: "Say which one, or use the buttons",
     clarify_conflict: "Say which one, or use the buttons",
@@ -72,7 +72,10 @@
     ask_email: "Type your email address below",
     email_retry: "Type your email address below",
     address_heard_wrong: "Type the new delivery address",
-    confirm_action_retry: "Say yes or no",
+    confirm_action_retry: "Say yes or no, or use the buttons",
+    type_limit: "Say yes or no, or use the buttons",
+    calm_offer_agent: "Say yes or no, or use the buttons",
+    resume: "Answer Kiko's question above",
   };
   let curSession = null;            // session index from the latest status event
   let endReason = null;             // why the last session ended: user | goodbye | idle | muted | no_audio | ...
@@ -721,6 +724,7 @@
       else closeAgentCard(card, "back");
     }
     if (active) closeInputCards();  // only the newest reply's typing box stays open
+    if (r.buttons) extras.push(renderChoice(r.buttons, active));  // Yes/No next to the typing box
     if (r.input) extras.push(renderInputCard(r.input, active));
     extras.forEach((x) => botEl.appendChild(x));
     if (active) {
@@ -775,11 +779,13 @@
       input.value = "";
       closeInputCards();
     };
-    if (active) setTimeout(() => input.focus(), 0);
+    // phones: no autofocus, the on-screen keyboard would cover the orb and the reply until the user taps the box
+    if (active && !window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus(), 0);
     return card;
   }
 
-  // Answer buttons (agent offer, "Do you want to ...?"): the server sends label + value, the value goes back as typed
+  // Answer buttons (agent offer, "Do you want to ...?", Yes/No): the server sends label + value, the value goes back
+  // as typed
   function renderChoice(options, active) {
     const card = el("div", "input-card choice-card");
     for (const { label, value } of options) {
