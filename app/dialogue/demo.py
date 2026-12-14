@@ -15,6 +15,12 @@ _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "Augu
            "November", "December")
 
 
+def masked_address(order: dict) -> dict:
+    """Kartu sebelum kode HP diverifikasi (cek status saja): alamat jalan disamarkan, kota tetap terlihat."""
+    city = order["address"].rsplit(",", 1)[-1].strip()
+    return {**order, "address": f"••• {city}"}
+
+
 def with_address(order: dict, address: str | None, done: bool = False) -> dict:
     """Kartu pesanan untuk ganti alamat: sebelum "yes" alamat baru ditampilkan sebagai usulan (new_address), sesudahnya
     menjadi alamat kirim dan alamat lama disimpan di previous_address. Tanpa alamat: kartu apa adanya."""

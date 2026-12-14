@@ -52,6 +52,7 @@
   const STEP_HINTS = {
     ask_number: "Say your order number, or type it below",
     ask_number_retry: "Say your order number, or type it below",
+    number_too_long: "Say your order number, or type it below",
     readback_wrong: "Type your order number below, or say it again",
     readback: "Say yes or no, tap a button, or type the number below",
     readback_retry: "Say yes or no, tap a button, or type the number below",

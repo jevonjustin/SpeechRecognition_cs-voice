@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import re
 
+from ..itn import too_long_number
 from ..replies import NUMBER_MIN_DIGITS, ReplyBook, text_norm
 from .book import DialogueBook
-from .demo import demo_order, with_address
+from .demo import demo_order, masked_address, with_address
 from .parse import (
     ADDRESS_MIN_CHARS,
     EMAIL_RE,
@@ -154,8 +155,12 @@ class Dialogue:
         if self.book.needs_number(intent):
             if num is not None:
                 return self._readback(r, intent, num, "number_in_request")
+            if too_long_number(text):  # "1, 2, 3, ..., 0": bukan nomor pesanan, jangan pakai pesanan terakhir
+                self.pending = {"step": "number", "intent": intent, "tries": 0}
+                return self._say(r, intent, self.book.ask_retry, "dialogue.ask_number.retry", "number_too_long",
+                                 from_context=False, input_kind="order_number")
             if self.current and not OTHER_ORDER_RE.search(text):  # lanjut pesanan yang sedang dibahas
-                return self._continue(r, intent, self.current)
+                return self._verify_or_continue(r, intent, self.current)
             if intent in self.book.ask_intents:
                 self.pending = {"step": "number", "intent": intent, "tries": 0}
                 return self._say(r, intent, self.book.ask_reply, "dialogue.ask_number.reply", "ask_number",
@@ -499,15 +504,16 @@ class Dialogue:
     # ------------------------------------------------------------------ langkah alur pesanan
     def _readback(self, r: dict, intent: str, num: str, via: str) -> dict:
         """Nomor baru: bacakan ulang dulu. Nomor yang sudah terverifikasi di sesi ini langsung dipakai."""
-        if num in self.verified:
-            return self._continue(r, intent, num)
+        if num in self.verified:  # nomor sudah dibaca ulang di sesi ini (kode HP tetap dicek untuk aksi)
+            return self._verify_or_continue(r, intent, num)
         self.pending = {"step": "readback", "intent": intent, "number": num, "tries": 0}
         return self._say(r, intent, self.book.readback["ask"].format(digits=spell_digits(num)),
                          "dialogue.readback.ask", "readback", number=num, via=via, input_kind="order_number",
                          yes_no=True)
 
     def _verify_or_continue(self, r: dict, intent: str, num: str) -> dict:
-        if self.phone_ok:  # akun sudah terverifikasi di sesi ini: kode HP tidak ditanya lagi
+        # kode HP hanya untuk aksi/invoice (verify.intents), dan cukup sekali per sesi
+        if self.phone_ok or intent not in self.book.verify_intents:
             return self._continue(r, intent, num)
         self.pending = {"step": "verify", "intent": intent, "number": num, "tries": 0}
         return self._say(r, intent, self.book.verify["ask"], "dialogue.verify.ask", "verify", number=num,
@@ -519,6 +525,8 @@ class Dialogue:
         self.verified.add(num)
         self.current = num
         order = {**demo_order(num, self._today() if self._today else None), **self.changed.get(num, {})}
+        if not self.phone_ok:  # cek status tanpa kode HP: alamat lengkap tidak ditampilkan
+            order = masked_address(order)
         if order["status"] == "cancelled" and (intent in self.book.actions or intent in self.book.order_intents):
             r["order"] = order
             key = "status" if intent in self.book.order_intents else "action"

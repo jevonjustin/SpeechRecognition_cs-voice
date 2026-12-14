@@ -70,12 +70,21 @@ EXTRA = {**TABLE,
          "who won the football match": ("delivery_period", 0.983),
          "what payment methods do you accept": ("check_payment_methods", 0.99),
          "request a refund you bitch": ("get_refund", 0.97),
-         "this is useless": ("complaint", 0.30)}
+         "this is useless": ("complaint", 0.30),
+         "track order number of 1 2 3 4 5 6 7 8 9 0": ("track_order", 0.99)}
 
 
 def say(dlg, book, text, **extra):
     base = build_reply(text, clf(EXTRA), book, threshold=0.8)
     return dlg.respond(text, {**base, **extra})
+
+
+def test_too_long_number_does_not_reuse_current_order(dbook, book):
+    dlg = new(dbook, book)
+    for t in ("Where is my order?", "five eight two zero one", "yes"):
+        turn(dlg, book, t)
+    r = say(dlg, book, "track order number of 1, 2, 3, 4, 5, 6, 7, 8, 9, 0.")  # dari screenshot: dulu jadi 58201
+    assert r["dialogue"]["step"] == "number_too_long" and "order" not in r and dlg.pending["step"] == "number"
 
 
 def test_start_over_cancels_pending_step(dbook, book):
@@ -144,7 +153,7 @@ def test_frustration_apologises_then_offers_agent(dbook, book):
 
 def test_type_reminders_are_limited(dbook, book):
     dlg = new(dbook, book)
-    for t in ("Where is my order?", "five eight two zero one", "yes"):
+    for t in ("cancel my order 58201", "yes"):  # aksi: kode HP diminta
         turn(dlg, book, t)
     for _ in range(2):
         assert say(dlg, book, "one two three four")["dialogue"]["step"] == "verify_use_keypad"

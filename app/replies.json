@@ -215,12 +215,21 @@
       "wrong": "Sorry about that. Please type your order number in the box below, or say it again digit by digit."
     },
     "verify": {
+      "_about": "Kode HP (empat digit terakhir, diketik) hanya diminta untuk intent di 'intents': aksi yang mengubah pesanan dan invoice yang dikirim ke email. Cek status (track_order, delivery_period, track_refund) cukup nomor pesanan yang dibaca ulang; alamat di kartu disamarkan sampai HP terverifikasi. Benar sekali = berlaku untuk sisa sesi.",
       "ask": "Thanks. For your security, please type the last four digits of the phone number on this order in the box on screen.",
       "use_keypad": "For your security, please don't say it out loud. Type the last four digits of your phone number in the box on screen instead.",
       "wrong": "Sorry, that doesn't match our records. Please type the last four digits of your phone number again.",
       "locked": "I couldn't verify this order, so I'll connect you to a human agent who can help. This is a demo, so no one will join.",
       "demo_phone_last4": "1234",
-      "max_tries": 3
+      "max_tries": 3,
+      "intents": [
+        "cancel_order",
+        "change_order",
+        "change_shipping_address",
+        "get_refund",
+        "get_invoice",
+        "check_invoice"
+      ]
     },
     "order_status": {
       "intents": [

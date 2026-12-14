@@ -9,7 +9,7 @@ from app.dialogue import DEMO_ADDRESSES, ORDER_STEPS, spell_digits
 
 
 # ------------------------------------------------------------------ alur nomor -> baca ulang -> verifikasi
-def test_ask_readback_verify_then_status(dbook, book):
+def test_ask_readback_then_status_without_phone(dbook, book):
     dlg = new(dbook, book)
     r = turn(dlg, book, "Where is my order?")
     assert r["dialogue"]["step"] == "ask_number" and r["template_id"] == "dialogue.ask_number.reply"
@@ -21,12 +21,22 @@ def test_ask_readback_verify_then_status(dbook, book):
     assert r["intent"] == "track_order" and r["classified"] is False
     assert r["dialogue"]["base"]["template_id"] == "intents.change_order.reply"  # tebakan RoBERTa, untuk audit
 
-    r = turn(dlg, book, "yes")
-    assert r["dialogue"]["step"] == "verify" and "order" not in r and r["input"] == {"kind": "phone"}
-    r = dlg.respond_typed(PHONE)
+    r = turn(dlg, book, "yes")  # cek status: cukup nomor yang dibaca ulang, tanpa kode HP
     assert r["dialogue"]["step"] == "order_status" and r["order"]["number"] == "58201"
-    assert r["typed"] is True and r["text_final"] == "••••"  # digit HP tidak pernah ditampilkan/dicatat
+    assert r["order"]["address"].startswith("•••")  # alamat lengkap baru tampil setelah kode HP
     assert r["reply"].startswith("Order 58201 ") and dlg.pending is None and "58201" in dlg.verified
+    assert dlg.phone_ok is False
+
+
+def test_action_after_tracking_asks_phone(dbook, book):
+    dlg = new(dbook, book)
+    steps(dlg, book, "Where is my order?", "five eight two zero one", "yes")
+    r = turn(dlg, book, "cancel my order")  # pesanan yang sama: tanpa baca ulang, tapi aksi butuh kode HP
+    assert r["dialogue"]["step"] == "verify" and r["input"] == {"kind": "phone"} and "order" not in r
+    r = dlg.respond_typed(PHONE)
+    assert r["typed"] is True and r["text_final"] == "••••"  # digit HP tidak pernah ditampilkan/dicatat
+    assert dlg.phone_ok is True and r["order"]["number"] == "58201"
+    assert not r["order"]["address"].startswith("•••")
 
 
 def test_verified_number_skips_readback_and_verify(dbook, book):
@@ -69,7 +79,7 @@ def test_readback_correction_with_new_number(dbook, book):
 
 def test_verify_wrong_three_times_hands_over(dbook, book):
     dlg = new(dbook, book)
-    steps(dlg, book, "I want to track order 58201", "yes")
+    steps(dlg, book, "cancel my order 58201", "yes")
     assert dlg.respond_typed("9999")["dialogue"]["step"] == "verify_retry"
     assert dlg.respond_typed("8888")["dialogue"]["step"] == "verify_retry"
     r = dlg.respond_typed("7777")
@@ -241,7 +251,7 @@ def test_understood_turn_resets_misunderstanding_count(dbook, book):
 # ------------------------------------------------------------------ ketikan (respond_typed)
 def test_spoken_phone_digits_are_not_used(dbook, book):
     dlg = new(dbook, book)
-    steps(dlg, book, "I want to track order 58201", "yes")
+    steps(dlg, book, "cancel my order 58201", "yes")
     r = turn(dlg, book, "one two three four")
     assert r["dialogue"]["step"] == "verify_use_keypad" and r["input"] == {"kind": "phone"}
     assert dlg.pending["tries"] == 0 and "58201" not in dlg.verified
@@ -320,13 +330,13 @@ def test_typed_order_number_skips_readback(dbook, book):
     dlg = new(dbook, book)
     steps(dlg, book, "Where is my order?", "five eight two zero one", "no")
     r = dlg.respond_typed("58201")
-    assert r["dialogue"]["step"] == "verify" and r["text_final"] == "58201"
+    assert r["dialogue"]["step"] == "order_status" and r["text_final"] == "58201"
 
 
 def test_repeating_the_same_number_confirms_it(dbook, book):
     dlg = new(dbook, book)
     steps(dlg, book, "Where is my order?", "five five five five five")
-    assert turn(dlg, book, "five five five five five")["dialogue"]["step"] == "verify"
+    assert turn(dlg, book, "five five five five five")["dialogue"]["step"] == "order_status"
 
 
 def test_typed_input_without_a_waiting_step_is_ignored(dbook, book):
@@ -341,7 +351,7 @@ def _tracked(dbook, book, status: str = "ordered"):
     dlg = new(dbook, book)
     num = num_with_status(status)
     steps(dlg, book, "Where is my order?", spell_digits(num), "yes")
-    dlg.respond_typed(PHONE)
+    dlg.phone_ok = True  # akun sudah terverifikasi lebih dulu di sesi ini (aksi butuh kode HP, cek status tidak)
     return dlg, num
 
 

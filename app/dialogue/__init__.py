@@ -10,7 +10,9 @@ Intent pesanan melewati langkah yang sama (Dialogue.pending["step"] = langkah ya
             diulang) dan bukan permintaan baru -> tanya ulang max_retries kali, lalu jawaban umum intent.
   readback  nomor dibacakan ulang per digit ("I heard five eight two zero one, is that right?"): menangkap salah
             dengar ASR sebelum nomor dipakai. no -> tanya nomor lagi.
-  verify    bukti pemilik: empat digit terakhir nomor HP, DIKETIK di kotak input (tidak diucapkan, supaya tidak
+  verify    HANYA untuk aksi yang mengubah pesanan dan invoice (verify.intents); cek status cukup nomor yang dibaca
+            ulang (alamat di kartu disamarkan sampai HP terverifikasi). Bukti pemilik: empat digit terakhir nomor HP,
+            DIKETIK di kotak input (tidak diucapkan, supaya tidak
             terdengar orang di sekitar; DEMO: satu nilai tetap di replies.json). Salah max_tries kali -> agen.
             Nomor yang sudah terverifikasi tidak ditanya ulang dalam sesi yang sama.
   address   aksi dengan ask_address (ganti alamat): alamat baru diketik, lalu masuk ke konfirmasi. Alamat yang

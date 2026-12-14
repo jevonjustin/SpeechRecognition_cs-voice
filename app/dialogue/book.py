@@ -57,6 +57,7 @@ class DialogueBook:
         self.verify: dict[str, str] = {k: data["verify"][k] for k in VERIFY_TEXTS}
         self.demo_phone_last4: str = data["verify"]["demo_phone_last4"]
         self.verify_max_tries: int = int(data["verify"]["max_tries"])
+        self.verify_intents: list[str] = list(data["verify"]["intents"])  # yang butuh kode HP (aksi, invoice)
         self.order_intents: list[str] = list(order["intents"])
         self.order_replies: dict[str, str] = dict(order["replies"])
         self.actions: dict[str, dict] = {k: v for k, v in data["order_actions"].items() if k != "_about"}
@@ -260,7 +261,10 @@ class DialogueBook:
             mt = verify.get("max_tries")
             if not isinstance(mt, int) or isinstance(mt, bool) or not 1 <= mt <= 5:
                 p.append("dialogue.verify.max_tries: harus bilangan bulat 1..5")
-            keys("dialogue.verify", verify, {*VERIFY_TEXTS, "demo_phone_last4", "max_tries"})
+            for x in intents("dialogue.verify", verify):
+                if x not in (ask.get("intents") or []):
+                    p.append(f"dialogue.verify.intents: '{x}' harus ada di ask_number.intents")
+            keys("dialogue.verify", verify, {*VERIFY_TEXTS, "demo_phone_last4", "max_tries", "intents"})
         if cancelled:
             texts("dialogue.cancelled_order", cancelled, CANCELLED_TEXTS)
             keys("dialogue.cancelled_order", cancelled, set(CANCELLED_TEXTS))
