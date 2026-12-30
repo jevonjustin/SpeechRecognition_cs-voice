@@ -83,9 +83,49 @@ needed by the app).
 
 Run from the repository root. The command starts the ASR server as a child process, starts the backend at
 http://127.0.0.1:8765 and opens the browser. The stage shows **Loading assistant…** until the models are ready, then
-**Ready when you are**; press **Start conversation** (or **Space**) and speak, use the mute button (or **M**) in browser
-mode, and press **End conversation** when done. Stop the server with **Ctrl+C** in the terminal (which also stops the
-ASR server).
+**Ready when you are**; press **Start conversation** (or **Space**) and speak, use the mute button (or **M**) to pause
+the microphone, and press **End conversation** when done. Stop the server with **Ctrl+C** in the terminal (which also
+stops the ASR server).
+
+Mute is handled by the server, so it works with the laptop microphone too: muted audio reaches the speech recognizer as
+silence. With `--source browser` the tab also stops sending real audio, and a session that stays muted longer than
+`--lock-idle-s` (default 180 s) is ended so it does not keep the one-user lock.
+
+A session ends by itself when you say goodbye ("bye", "that's all, thank you") or after `--idle-end-s` seconds without
+speech (default 120; muted time counts as no speech). The live app also runs a small **demo dialogue** on top of the
+single-turn replies (`app/dialogue/`: `flow.py` conversation steps, `parse.py` spoken numbers and yes/no,
+`book.py` config checks, `demo.py` demo orders; texts in the `dialogue` section of `app/replies.json`):
+
+- Order requests (track, invoice, cancel, change the order or the address, refund) follow the same safe steps: Kiko
+  asks for the order number (said digit by digit, e.g. "five eight two zero one"), **reads it back** ("I heard ...,
+  is that right?") so a misheard number is caught before it is used (after a miss the number can also be typed),
+  then **verifies the owner** with the last four digits of the phone number, typed in a box on screen so nobody
+  nearby hears them. Demo: the phone always ends in **1234**; three wrong tries hand over to an agent.
+  The phone check is needed once per session. Follow-up requests without a number ("cancel it" after tracking) use
+  the order being discussed, unless the user says "another order". Without a number Kiko asks once more, then gives
+  the general answer.
+- Tracking an order shows an order card. There is no order database, so the status and dates are **made up** from
+  the order number, and the card says "Demo data".
+- Actions that change an order first check its status (a shipped order can't be cancelled, a refund needs a
+  delivered order), then Kiko summarizes and asks yes or no (a new delivery address is typed; an address said in the request, such as "change the address to ...", is only offered after verification, with the typing box filled in so a mishearing can be fixed). Only a clear "yes" runs it; "no" or a still unclear
+  answer changes nothing. When an action isn't possible but another one is (a refund or item change before shipping),
+  Kiko offers it, e.g. "Should I cancel it instead?". Confirmed changes (new address, cancelled) are remembered for
+  the rest of the session. An invoice is "sent" to an email address typed in a box. Nothing is really changed or sent
+  (demo). Rules and texts: `dialogue` in replies.json.
+- Payment problems, complaints, and "contact customer service" get the answer first, then Kiko offers an agent. The
+  answer can be said or given with the buttons on screen.
+- When the classifier is unsure (below the confidence threshold), Kiko asks "Do you want to ...?" or "Do you want
+  to ..., or ...?" with buttons instead of saying it didn't understand. The guesses come from a keyword backup layer
+  (`dialogue.clarify.keywords`, longest phrase wins) and/or the model's top guesses (at least
+  `dialogue.clarify.min_confidence`). A confident prediction that contradicts a word in the sentence
+  (`dialogue.clarify.conflicts`, e.g. "change my email address" predicted as change_shipping_address) is checked the
+  same way. The chosen request is handled with the original sentence (an order number in it is kept).
+- Asking for a human agent shows a simulated "Connecting to an agent" screen; no agent ever joins, and the texts say so.
+- Not understood twice in a row: Kiko lists the topics it can help with; three times: it offers an agent (it never
+  connects one without a yes).
+
+`--no-dialogue` turns the demo dialogue off. Text mode (`--text-file`) and the evaluation scripts never use it, so
+their results are unchanged.
 
 **Laptop microphone**
 
@@ -104,8 +144,8 @@ eval_cs\.venv-eval\Scripts\python.exe -m app.run --model finetuned --source brow
 
 Useful options (`--help` lists all): `--device` (microphone index or name), `--input-wav F [F ...]` (replay 16 kHz
 mono WAV files instead of the microphone, one file per Start), `--port` / `--asr-port` (default 8765 / 9090),
-`--confidence-threshold` (default 0.8), `--save-audio` (saves session audio to `logs/audio/`; only with the speaker's
-consent).
+`--confidence-threshold` (default 0.8), `--idle-end-s` (default 120, 0 = never), `--no-dialogue`, `--save-audio` (saves
+session audio to `logs/audio/`; only with the speaker's consent).
 
 Session logs (`logs/sessions/*.jsonl`, `logs/server/*.log`) contain transcripts and replies; treat them as personal
 data. Summarize a session with `eval_cs\.venv-eval\Scripts\python.exe -m app.logsummary logs\sessions\<file>.jsonl`.

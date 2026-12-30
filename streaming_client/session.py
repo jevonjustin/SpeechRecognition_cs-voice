@@ -28,6 +28,7 @@ Callback dipanggil dari thread penerima atau thread pemanggil feed(); jangan blo
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import asdict, dataclass, field
@@ -91,7 +92,8 @@ class TurnSession:
     def __init__(self, url: str, options: dict | None = None, *, endpoint_silence_s: float = 0.8,
                  final_wait_s: float = 3.0, vad="silero", vad_threshold: float = 0.5,
                  min_speech_s: float = 0.25, segment_tol_s: float = 0.5, fallback_tol_s: float = 0.5,
-                 ready_timeout: float = 60.0, on_partial=None, on_final=None, clock=time.perf_counter):
+                 ready_timeout: float = 60.0, on_partial=None, on_final=None, clock=time.perf_counter,
+                 endpoint_hold_s: float = 0.0, hold_words=frozenset()):
         self.url = url
         self.options = dict(CLIENT_OPTIONS if options is None else options)
         self.endpoint_silence_s = endpoint_silence_s
@@ -101,7 +103,11 @@ class TurnSession:
         self.ready_timeout = ready_timeout
         self.on_partial, self.on_final = on_partial, on_final
         self._clock = clock
-        self.endpointer = Endpointer(make_vad(vad, vad_threshold), endpoint_silence_s, min_speech_s)
+        # endpoint adaptif (aplikasi live): partial terakhir berakhir dengan kata di hold_words -> tunggu
+        # endpoint_hold_s lagi. Default 0 = perilaku lama (evaluasi tidak berubah).
+        self.hold_words = frozenset(hold_words)
+        self.endpointer = Endpointer(make_vad(vad, vad_threshold), endpoint_silence_s, min_speech_s,
+                                     hold_s=endpoint_hold_s, hold_fn=self._sentence_hanging)
         self.turns: list[Turn] = []
         self.msgs: list[tuple[float, dict]] = []
         self.ready_s: float | None = None
@@ -117,6 +123,11 @@ class TurnSession:
         self.boundary_capable = False         # server mengirim window_start_s (asr_server dengan turn_boundary)
         self._boundary_queue: list[float] = []
         self.boundaries_sent: list[float] = []
+
+    def _sentence_hanging(self) -> bool:
+        """True bila partial giliran yang sedang berjalan berakhir dengan kata gantung ("i want", "to")."""
+        words = re.findall(r"[a-z']+", self._last_partial.lower().replace("'", ""))
+        return bool(words) and words[-1] in self.hold_words
 
     # ------------------------------------------------------------ koneksi
     def connect(self) -> float:
@@ -309,6 +320,8 @@ class TurnSession:
             ok, used = self._qualifies(t, m)
             if ok:
                 t.text = segs_text(self._relevant(t, m["segments"]))
+                if "avg_logprob" in m:  # keyakinan dekode (asr_server); dipakai aplikasi untuk "minta ulang"
+                    t.extra["avg_logprob"] = m["avg_logprob"]
                 t.used_processed_until = used
                 t.final_trigger = "processed_until" if used else "fallback_segment_end"
                 t.final_msg_index = idx

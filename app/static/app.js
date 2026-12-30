@@ -2,12 +2,21 @@
 (() => {
   const $ = (id) => document.getElementById(id);
 
+  // ---------------- Constants + State ----------------
   // Audio bar rest proportions matching Figma Listening indicator (7 bars: 10, 18, 24, 28, 24, 18, 10)
   const BAR_WEIGHTS = [0.36, 0.64, 0.86, 1.0, 0.86, 0.64, 0.36];
   const ALERT_ICONS = {
     error: "/static/assets/icon-error.svg",
     warning: "/static/assets/icon-warning.svg",
     success: "/static/assets/icon-success.svg",
+  };
+  // Mic failure in browser mode -> [alert title, alert text]; "failed" shows the browser's own message
+  const MIC_ALERTS = {
+    blocked: ["Microphone blocked.", "Allow it, then press Start."],
+    missing: ["No microphone found.", "Connect a microphone, then press Start."],
+    busy: ["Microphone in use.", "Close other apps that use it, then press Start."],
+    insecure: ["Microphone needs a secure page.", "Open this page over https or on localhost."],
+    failed: ["Microphone unavailable.", ""],
   };
 
   const logEl = $("log");
@@ -27,7 +36,7 @@
   let showDetails = false;
   let muted = false;
   let starting = false;
-  let micBlocked = false;
+  let micError = null;              // { code: key of MIC_ALERTS, detail } after getUserMedia fails
   let reconnecting = false;
   let hadSession = false;
   let sessionStartMs = null;
@@ -38,6 +47,44 @@
   let quietTimer = null;
   let heardVoice = false;
   let greetingShown = false;
+  // Demo dialogue (server: app/dialogue/)
+  // Stage hint per dialogue step while Kiko waits for an answer
+  const STEP_HINTS = {
+    ask_number: "Say your order number, or type it below",
+    ask_number_retry: "Say your order number, or type it below",
+    number_too_long: "Say your order number, or type it below",
+    readback_wrong: "Type your order number below, or say it again",
+    readback: "Say yes or no, tap a button, or type the number below",
+    readback_retry: "Say yes or no, tap a button, or type the number below",
+    verify: "Type the last four digits of your phone number",
+    verify_retry: "Type the last four digits of your phone number",
+    verify_use_keypad: "Type the last four digits of your phone number",
+    ask_address: "Type the new delivery address",
+    address_retry: "Type the new delivery address",
+    address_use_keypad: "Type the new delivery address",
+    confirm_action: "Say yes or no, or use the buttons",
+    confirm_heard_address: "Say yes, or type the correct address below",
+    offer_action: "Say yes or no, or use the buttons",
+    agent_offer: "Say yes or no, or use the buttons",
+    clarify: "Say which one, or use the buttons",
+    clarify_conflict: "Say which one, or use the buttons",
+    clarify_retry: "Say which one, or use the buttons",
+    fallback_offer_agent: "Say yes or no, or use the buttons",
+    ask_email: "Type your email address below",
+    email_retry: "Type your email address below",
+    address_heard_wrong: "Type the new delivery address",
+    confirm_action_retry: "Say yes or no, or use the buttons",
+    type_limit: "Say yes or no, or use the buttons",
+    calm_offer_agent: "Say yes or no, or use the buttons",
+    resume: "Answer Kiko's question above",
+  };
+  let curSession = null;            // session index from the latest status event
+  let endReason = null;             // why the last session ended: user | goodbye | idle | muted | no_audio | ...
+  let agentWait = null;             // { key, card } while the simulated "Connecting to an agent" is showing
+  let askKey = null;                // turn whose reply asked the user something (stage hint until answered)
+  let askHint = "";                 // that stage hint: what Kiko is waiting for (see STEP_HINTS)
+  let lastFinalOrd = -1;            // order of the newest final turn: older replies must not change the stage
+  const turnOrd = (session, turn) => Number(session) * 100000 + Number(turn);
 
   // Browser audio capture state: getUserMedia -> AudioWorklet (16 kHz) -> Int16 100 ms frames over /ws
   const cap = { stream: null, ctx: null, node: null, sink: null, streaming: false, info: null };
@@ -170,9 +217,10 @@
     else if (backendState === "error") ui = "error";
     else if (backendState === "loading") ui = "loading";
     else if (starting) ui = "starting";
-    else if (micBlocked) ui = "mic_blocked";
+    else if (micError) ui = "mic_error";
     else if (isThinking) ui = "thinking";
     else if (backendState === "listening" && muted) ui = "muted";
+    else if (backendState === "listening" && agentWait) ui = "agent";
     else if (backendState === "listening") ui = "listening";
     else if (backendState === "busy") ui = "busy";
     else if (backendState === "stopped" && (hadSession || turns.size > 0)) ui = "ended";
@@ -190,7 +238,7 @@
     const muteBtn = $("btn-mute");
     const swapTitle = (t) => (prevUi ? setStatusTitle(titleEl, t) : (titleEl.textContent = t));
 
-    if (!micBlocked) $("mic-help").hidden = true;
+    if (!micError || micError.code !== "blocked") $("mic-help").hidden = true;
 
     // Default button mode
     const showEnd = isActive || (reconnecting && hadSession);
@@ -198,13 +246,11 @@
     primaryLabel.textContent = showEnd ? "End conversation" : (starting ? "Starting…" : "Start conversation");
     primaryBtn.disabled = starting || reconnecting || backendState === "loading" || backendState === "error" || backendState === "finalizing";
 
-    // Mute button only active during browser-mode listening
-    const canMute = backendState === "listening" && browserMode();
+    // Mute works in every source mode: the server replaces muted audio with silence
+    const canMute = backendState === "listening" && !reconnecting;
     muteBtn.disabled = !canMute;
     muteBtn.setAttribute("aria-pressed", String(muted && canMute));
-    muteBtn.title = !browserMode()
-      ? "Mute is available in browser mic mode"
-      : (muted ? "Unmute microphone (M)" : "Mute microphone (M)");
+    muteBtn.title = muted ? "Unmute microphone (M)" : "Mute microphone (M)";
 
     if (ui !== "listening") {
       setLevel(null);
@@ -239,8 +285,17 @@
       case "listening":
         setOrbAndAura("listening", "listening");
         swapTitle("Listening");
-        subEl.textContent = transcribingTurns.size > 0 ? "Transcribing…" : "Go ahead, I'm all ears";
+        subEl.textContent = transcribingTurns.size > 0 ? "Transcribing…"
+          : (askKey ? askHint : "Go ahead, I'm all ears");
         indEl.dataset.kind = "listening";
+        if (!recoveryTimer) showAlert(null);
+        break;
+      case "agent":
+        // Simulated handoff: there is no agent behind this, so the text says so
+        setOrbAndAura("agent", "agent");
+        swapTitle("Connecting to an agent");
+        subEl.textContent = "Demo only: no agent will join";
+        indEl.dataset.kind = "loading";
         if (!recoveryTimer) showAlert(null);
         break;
       case "muted":
@@ -262,20 +317,29 @@
         swapTitle("Conversation ended");
         subEl.textContent = quitting
           ? "The app was shut down. You can close this window."
-          : "Thanks for talking with Kiko. Press Start to begin again.";
+          : (endReason === "idle"
+            ? `Ended after ${idleText()} without speech. Press Start to begin again.`
+            : "Thanks for talking with Kiko. Press Start to begin again.");
         indEl.dataset.kind = "none";
         if (quitting) primaryBtn.disabled = true;
         showAlert(null);
         break;
-      case "mic_blocked":
+      case "mic_error": {
         setOrbAndAura("idle", "idle");
         swapTitle("Microphone needed");
         subEl.textContent = "Kiko needs your mic to hear you";
         indEl.dataset.kind = "none";
-        showAlert("error", "Microphone blocked.", "Allow it, then press Start.", "How to allow", () => {
-          $("mic-help").hidden = !$("mic-help").hidden;
-        });
+        const [title, msg] = MIC_ALERTS[micError.code] || MIC_ALERTS.failed;
+        const text = msg || micError.detail || "Please try again.";
+        if (micError.code === "blocked") {
+          showAlert("error", title, text, "How to allow", () => {
+            $("mic-help").hidden = !$("mic-help").hidden;
+          });
+        } else {
+          showAlert("error", title, text);
+        }
         break;
+      }
       case "reconnecting":
         setOrbAndAura("idle", "muted");
         swapTitle("Reconnecting…");
@@ -415,6 +479,122 @@
     return botEl;
   }
 
+  // ---------------- Demo dialogue cards (order status, simulated agent) ----------------
+  function idleText() {
+    const s = Number((cfg && cfg.idle_end_s) || 0);
+    if (s >= 60) {
+      const m = Math.round(s / 60);
+      return `${m} minute${m === 1 ? "" : "s"}`;
+    }
+    return `${Math.round(s)} seconds`;
+  }
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  // Reply text: lines starting with "- " (replies.json step lists) become a numbered list, other lines paragraphs
+  function fillReply(node, text) {
+    node.replaceChildren();
+    let list = null;
+    for (const line of String(text || "").split("\n")) {
+      if (line.startsWith("- ")) {
+        if (!list) list = node.appendChild(el("ol", "reply-steps"));
+        list.appendChild(el("li", "", line.slice(2)));
+      } else if (line.trim()) {
+        list = null;
+        node.appendChild(el("p", "reply-line", line));
+      }
+    }
+  }
+
+  // Order card for a track_order reply. The server makes the order up from its number (no order database),
+  // so the card always says "Demo data" and the tracking-link button sends nothing.
+  function renderOrderCard(o) {
+    const card = el("div", "order-card");
+    const head = el("div", "oc-head");
+    const who = el("div");
+    who.append(el("div", "oc-title", `Order #${o.number}`),
+      el("div", "oc-sub", `${o.item} · ${o.quantity} item${o.quantity === 1 ? "" : "s"} · Demo data`));
+    const status = el("span", "oc-status", o.status.charAt(0).toUpperCase() + o.status.slice(1));
+    status.dataset.status = o.status;
+    head.append(who, status);
+    const addr = renderOrderAddress(o);
+
+    const bar = el("div", "oc-bar");
+    const fill = el("span");
+    fill.style.width = `${Math.round((o.step / Math.max(1, o.steps.length - 1)) * 100)}%`;
+    bar.appendChild(fill);
+
+    const steps = el("ol", "oc-steps");
+    o.steps.forEach((s, i) => {
+      const li = el("li", i <= o.step ? "is-done" : "");
+      li.append(el("span", "oc-dot"), el("span", "oc-step", s.charAt(0).toUpperCase() + s.slice(1)));
+      steps.appendChild(li);
+    });
+
+    if (o.status === "cancelled") {
+      // order_actions.cancel_order card_status: no ETA and no tracking link for a cancelled demo order
+      card.classList.add("is-cancelled");
+      card.append(head, addr, bar, steps, el("div", "oc-eta", "Cancelled · Demo only, nothing was really cancelled"));
+      return card;
+    }
+    const eta = el("div", "oc-eta", `${o.status === "delivered" ? "Delivered" : "Arrives"} ${o.date_text}`);
+    const btn = el("button", "oc-btn", "Send tracking link");
+    btn.type = "button";
+    btn.onclick = () => {
+      btn.textContent = "Demo only: no link was sent";
+      btn.disabled = true;
+    };
+    card.append(head, addr, bar, steps, eta, btn);
+    return card;
+  }
+
+  // "Ship to" row. change_shipping_address: before the yes the new address shows as proposed,
+  // after it the new address is the delivery address and the old one is struck through.
+  function renderOrderAddress(o) {
+    const row = el("div", "oc-addr");
+    row.append(el("span", "oc-addr-label", "Ship to"), el("span", "oc-addr-main", o.address));
+    if (o.previous_address) {
+      row.classList.add("is-changed");
+      const old = el("span", "oc-addr-note");
+      old.append("Changed from ", el("s", "", o.previous_address));
+      row.append(old);
+    } else if (o.new_address) {
+      row.append(el("span", "oc-addr-note is-new", `New: ${o.new_address} (waiting for your yes)`));
+    }
+    return row;
+  }
+
+  function renderAgentCard() {
+    const card = el("div", "agent-card");
+    const text = el("div", "ag-text");
+    text.append(el("div", "ag-title", "Connecting you to an agent"), el("div", "ag-sub", "Demo only: no agent will join"));
+    const cancel = el("button", "ag-cancel", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => endAgentWait("cancelled");
+    card.append(el("span", "ag-avatar", "CS"), text, cancel);
+    return card;
+  }
+
+  function closeAgentCard(card, how) {
+    card.classList.add("is-ended");
+    card.querySelector(".ag-title").textContent = how === "cancelled" ? "Agent request cancelled" : "Back with Kiko";
+    card.querySelector(".ag-sub").textContent = "Demo only: no agent joined";
+    card.querySelector(".ag-cancel").hidden = true;
+  }
+
+  function endAgentWait(how) {
+    if (!agentWait) return;
+    closeAgentCard(agentWait.card, how);
+    agentWait = null;
+    renderStage();
+  }
+
+  // ---------------- Transcript + Reply Events ----------------
   function onPartial(e) {
     const t = ensureTurn(e.session, e.turn);
     if (t.final) return;
@@ -444,6 +624,10 @@
     const L = e.latency || {};
     if (L.first_partial_s !== undefined) dd(t, "fp").textContent = fmtSec(L.first_partial_s);
     if (L.final_s !== undefined) dd(t, "fin").textContent = fmtSec(L.final_s);
+    // The user said something new: the order-number hint and the simulated agent wait are over
+    lastFinalOrd = Math.max(lastFinalOrd, turnOrd(e.session, e.turn));
+    if (e.text && askKey && askKey !== t.key) askKey = null;
+    if (e.text && agentWait && agentWait.key !== t.key) endAgentWait("back");
     scrollLogBottom();
     renderStage();
   }
@@ -513,11 +697,127 @@
     const botEl = ensureBotSlot(t);
     const bubble = document.createElement("div");
     bubble.className = r.fallback ? "bubble is-fallback" : "bubble";
-    bubble.textContent = r.reply || "";
+    fillReply(bubble, r.reply);
     if (t.botBubble) t.botBubble.replaceWith(bubble);
     else botEl.appendChild(bubble);
     t.botBubble = bubble;
 
+    // Demo dialogue extras (a snapshot after reconnecting replays replies, so replace instead of adding twice)
+    (t.extras || []).forEach((x) => x.remove());
+    const newest = turnOrd(e.session, e.turn) >= lastFinalOrd;
+    const live = backendState === "listening" && Number(e.session) === Number(curSession);
+    t.extras = addDialogueExtras(r, botEl, t.key, newest && live);
+
+    scrollLogBottom();
+    renderStage();
+  }
+
+  // ---------------- Dialogue Extras (order card, typing box, choice buttons) ----------------
+  // Order card, simulated agent, typing box, and the stage hint for one reply. active = newest reply of the live
+  // session: only then does the agent wait start and the typing box accept input.
+  function addDialogueExtras(r, botEl, key, active) {
+    const extras = [];
+    if (r.order) extras.push(renderOrderCard(r.order));
+    if (r.handoff) {
+      const card = renderAgentCard();
+      extras.push(card);
+      if (active) agentWait = { key, card };
+      else closeAgentCard(card, "back");
+    }
+    if (active) closeInputCards();  // only the newest reply's typing box stays open
+    if (r.buttons) extras.push(renderChoice(r.buttons, active));  // Yes/No next to the typing box
+    if (r.input) extras.push(renderInputCard(r.input, active));
+    extras.forEach((x) => botEl.appendChild(x));
+    if (active) {
+      const step = r.dialogue && r.dialogue.step;
+      askHint = STEP_HINTS[step] || "";
+      askKey = askHint ? key : null;
+    }
+    return extras;
+  }
+
+  // Typing box for a dialogue step that waits for typed input (server: Dialogue.respond_typed). The phone digits
+  // are a password field so nobody nearby reads them; the backend never logs what was typed.
+  const INPUT_KINDS = {
+    phone: { label: "Last 4 digits of your phone number", type: "password", mode: "numeric", max: 4 },
+    address: { label: "New delivery address", type: "text", mode: "text", max: 200 },
+    order_number: { label: "Order number", type: "text", mode: "numeric", max: 12 },
+    email: { label: "Email address for the invoice", type: "email", mode: "email", max: 120 },
+  };
+
+  function closeInputCards() {
+    logEl.querySelectorAll(".input-card:not(.is-done)").forEach((f) => {
+      f.querySelectorAll("input, button").forEach((x) => { x.disabled = true; });
+      f.classList.add("is-done");
+    });
+  }
+
+  function renderInputCard({ kind, value, options }, active) {
+    if (kind === "choice") return renderChoice(options || [], active);
+    const k = INPUT_KINDS[kind] || INPUT_KINDS.order_number;
+    const card = el("form", "input-card");
+    const label = el("label", "ic-label", k.label);
+    const input = el("input", "ic-field");
+    input.type = k.type;
+    input.inputMode = k.mode;
+    input.maxLength = k.max;
+    input.autocomplete = "off";
+    if (value) input.value = value; // address Kiko heard: the user can fix a mishearing before sending
+    label.appendChild(input);
+    const btn = el("button", "oc-btn", "Send");
+    btn.type = "submit";
+    card.append(label, btn);
+    if (!active) {
+      input.disabled = true;
+      btn.disabled = true;
+      card.classList.add("is-done");
+    }
+    card.onsubmit = (ev) => {
+      ev.preventDefault();
+      const value = input.value.trim();
+      if (!value) return;
+      send({ type: "typed", value });
+      input.value = "";
+      closeInputCards();
+    };
+    // phones: no autofocus, the on-screen keyboard would cover the orb and the reply until the user taps the box
+    if (active && !window.matchMedia("(pointer: coarse)").matches) setTimeout(() => input.focus(), 0);
+    return card;
+  }
+
+  // Answer buttons (agent offer, "Do you want to ...?", Yes/No): the server sends label + value, the value goes back
+  // as typed
+  function renderChoice(options, active) {
+    const card = el("div", "input-card choice-card");
+    for (const { label, value } of options) {
+      const btn = el("button", "oc-btn", label);
+      btn.type = "button";
+      btn.disabled = !active;
+      btn.onclick = () => {
+        send({ type: "typed", value });
+        closeInputCards();
+      };
+      card.appendChild(btn);
+    }
+    if (!active) card.classList.add("is-done");
+    return card;
+  }
+
+  // Reply to typed input: a "You · typed" bubble (what the server says is safe to show) and Kiko's answer
+  let typedCount = 0;
+  function onTypedReply(e) {
+    const r = e.reply || {};
+    ensureNonEmpty();
+    const userEl = el("div", "msg msg-user");
+    userEl.append(el("span", "msg-who", "You · typed"), el("div", "bubble", r.text_final || ""));
+    const botEl = el("div", "msg msg-bot");
+    const botBubble = el("div", "bubble");
+    fillReply(botBubble, r.reply);
+    botEl.append(el("span", "msg-who", "Kiko"), botBubble);
+    logEl.append(userEl, botEl);
+    const live = backendState === "listening" && Number(e.session) === Number(curSession);
+    typedCount += 1;
+    addDialogueExtras(r, botEl, `typed:${typedCount}`, live);
     scrollLogBottom();
     renderStage();
   }
@@ -527,6 +827,8 @@
     pendingIntents.clear();
     transcribingTurns.clear();
     greetingShown = false;
+    agentWait = null;
+    askKey = null;
     if (backendState === "stopped" && !quitting) hadSession = false;
     Array.from(logEl.children).forEach((child) => {
       if (child.id !== "log-empty") child.remove();
@@ -561,28 +863,35 @@
     renderStage();
   }
 
-  function setBackendStatus(st, msg) {
+  function setBackendStatus(st, msg, info) {
     const prev = backendState;
     backendState = st;
     backendMsg = msg || "";
+    if (info && info.session !== undefined && info.session !== null) curSession = info.session;
     if (st === "listening") {
       starting = false;
       hadSession = true;
-      micBlocked = false;
+      micError = null;
       if (prev !== "listening") {
+        endReason = null;
         sessionStartMs = Date.now();
         appendGreetingIfNeeded();
         armQuietWatch();
       }
     } else {
       if (st !== "ready") starting = false;
+      // a later status (e.g. the lock being released) repeats "stopped" without the reason: keep the first one
+      if (st === "stopped" && prev !== "stopped") endReason = (info && info.reason) || null;
       resetQuietWatch();
       if (prev === "listening" || st === "error") {
         stopCapture();
         muted = false;
       }
+      endAgentWait("back");
+      askKey = null;
       if (st === "stopped" && (prev === "listening" || prev === "finalizing") && sessionStartMs) {
-        appendLogNote(`Conversation ended · ${formatDuration(Date.now() - sessionStartMs)}`);
+        const why = endReason === "idle" ? " · no speech" : "";
+        appendLogNote(`Conversation ended · ${formatDuration(Date.now() - sessionStartMs)}${why}`);
         sessionStartMs = null;
       }
       if (st !== "finalizing") {
@@ -597,7 +906,12 @@
     switch (e.type) {
       case "snapshot":
         setConfig(e.config);
-        if (e.status) setBackendStatus(e.status.state, e.status.message);
+        if (e.status) setBackendStatus(e.status.state, e.status.message, e.status);
+        // Laptop-mic mode: a reloaded or reconnected tab picks up a mute that is still on (browser mode: always null)
+        if (e.mute && e.mute.muted && e.status && e.status.state === "listening" && e.mute.session === e.status.session) {
+          muted = true;
+          applyMute();
+        }
         Object.values(e.turns || {})
           .sort((a, b) => (a.session - b.session) || (a.turn - b.turn))
           .forEach((t) => {
@@ -609,7 +923,7 @@
           });
         break;
       case "config": setConfig(e); break;
-      case "status": setBackendStatus(e.state, e.message); break;
+      case "status": setBackendStatus(e.state, e.message, e); break;
       case "level": if (backendState === "listening" && !browserMode()) setLevel(e.rms_dbfs); break;
       case "turn": ensureTurn(e.session, e.turn); break;
       case "partial": onPartial(e); break;
@@ -617,6 +931,21 @@
       case "final": onFinal(e); break;
       case "intent_start": onThinking(e); break;
       case "reply": onReply(e); break;
+      case "typed_reply": onTypedReply(e); break;
+      case "mute":
+        // Server confirms a mute change (in laptop-mic mode also one made in another tab)
+        if (backendState === "listening") {
+          muted = !!e.muted;
+          applyMute();
+        }
+        break;
+      case "mute_result":
+        if (!e.ok) {
+          muted = !!e.muted && backendState === "listening";
+          applyMute();
+          showAlert("warning", "Couldn't change mute.", e.error || "Please try again.");
+        }
+        break;
       case "quit":
         quitting = true;
         hadSession = true;
@@ -751,6 +1080,16 @@
     Object.assign(cap, { stream: null, ctx: null, node: null, sink: null });
   }
 
+  function micErrorCode(err) {
+    const name = (err && err.name) || "";
+    // getUserMedia and AudioWorklet exist only on https or localhost (plain http from another device fails here)
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return "insecure";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") return "blocked";
+    if (name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError") return "missing";
+    if (name === "NotReadableError" || name === "TrackStartError" || name === "AbortError") return "busy";
+    return "failed";
+  }
+
   async function startBrowser() {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       reconnecting = true;
@@ -758,7 +1097,7 @@
       return;
     }
     starting = true;
-    micBlocked = false;
+    micError = null;
     muted = false;
     renderStage();
     try {
@@ -766,13 +1105,8 @@
     } catch (err) {
       starting = false;
       stopCapture();
-      if (err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError")) {
-        micBlocked = true;
-        renderStage();
-      } else {
-        renderStage();
-        showAlert("error", "Microphone unavailable.", (err && err.name) || String(err));
-      }
+      micError = { code: micErrorCode(err), detail: (err && (err.message || err.name)) || String(err) };
+      renderStage();
       return;
     }
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -853,12 +1187,19 @@
     }
   }
 
-  function toggleMute() {
-    if (backendState !== "listening" || !browserMode()) return;
-    muted = !muted;
+  // Apply the current `muted` value to the page: browser mode stops real audio leaving the tab at once
+  function applyMute() {
     if (cap.stream) cap.stream.getAudioTracks().forEach((t) => { t.enabled = !muted; });
     setLevel(null);
     renderStage();
+  }
+
+  function toggleMute() {
+    if (backendState !== "listening" || reconnecting) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return; // the server must hear about it
+    muted = !muted; // optimistic; the server's "mute" event confirms it, "mute_result" reverts it on failure
+    applyMute();
+    send({ type: "mute", on: muted });
   }
 
   $("btn-primary").onclick = toggleConversation;
@@ -910,6 +1251,7 @@
     }
   });
 
+  // ---------------- Sidebar Resize ----------------
   // Sidebar drag-to-resize (desktop): drag left/right edge, double-click to reset to 455px
   const SIDEBAR_DEFAULT = 455;
   const SIDEBAR_MIN = 320;

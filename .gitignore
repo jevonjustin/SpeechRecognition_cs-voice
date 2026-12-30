@@ -34,3 +34,4 @@ deploy/azure/dist/
 .env
 *.pem
 kaggle.json
+.DS_Store

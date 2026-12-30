@@ -110,8 +110,9 @@ def create_app(engine, on_quit, *, hosting: bool = False, log_dir: Path | None =
         cid = uuid.uuid4().hex[:12]
         filt = make_filter(cid)
         snap = engine.bus.subscribe(loop, q, filt)
-        if engine.source == "browser":  # snapshot: hanya giliran milik tab ini (tab baru = tidak ada)
+        if engine.source == "browser":  # snapshot: hanya giliran/mute milik tab ini (tab baru = tidak ada)
             snap["turns"] = {}
+            snap["mute"] = None
             if snap.get("status"):
                 snap["status"] = filt(snap["status"])
 
@@ -127,6 +128,12 @@ def create_app(engine, on_quit, *, hosting: bool = False, log_dir: Path | None =
             elif t == "stop":
                 r = await asyncio.to_thread(engine.stop, cid)
                 q.put_nowait({"type": "stop_result", **r})
+            elif t == "mute":
+                r = await asyncio.to_thread(engine.set_mute, cid, bool(msg.get("on")))
+                q.put_nowait({"type": "mute_result", **r})
+            elif t == "typed":
+                r = await asyncio.to_thread(engine.typed_input, cid, str(msg.get("value", "")))
+                q.put_nowait({"type": "typed_result", **r})
 
         async def receiver():  # audio biner + perintah teks dari tab ini; deteksi tab ditutup
             try:
@@ -231,6 +238,9 @@ def serve(args) -> int:
     intent = make_intent_service(args)  # validasi replies.json SEBELUM server ASR dinyalakan
     if intent is None:
         return 2
+    ok, dialogue_book = make_dialogue_book(args, intent.book)
+    if not ok:
+        return 2
     if port_open(args.port):
         print(f"ERROR: port aplikasi {args.port} sudah dipakai", flush=True)
         return 2
@@ -246,7 +256,9 @@ def serve(args) -> int:
                     asr_url=f"ws://127.0.0.1:{args.asr_port}", endpoint_silence_s=args.endpoint_silence_s,
                     final_wait_s=args.final_wait_s, vad=args.vad, input_wavs=wavs, mic_device=args.device,
                     save_audio=args.save_audio, audio_dir=logs / "audio", run_tag=tag, versions=_versions(ROOT),
-                    intent=intent, source=args.source, hosting=args.hosting, lock_idle_s=args.lock_idle_s)
+                    intent=intent, source=args.source, hosting=args.hosting, lock_idle_s=args.lock_idle_s,
+                    dialogue_book=dialogue_book, idle_end_s=args.idle_end_s,
+                    endpoint_hold_s=args.endpoint_hold_s)
     bus.publish({"type": "app_start", "tag": tag, "args": vars(args), "session_log": str(session_log),
                  "public_url": getattr(args, "public_url", None)})  # --public-url: hanya dicatat (dokumentasi)
     bus.publish(engine.config_event())
@@ -335,6 +347,22 @@ def make_intent_service(args):
         return None
     return IntentService(book, threshold=args.confidence_threshold, echo_number=args.echo_number,
                          threads=args.intent_threads)
+
+
+def make_dialogue_book(args, book):
+    """(ok, DialogueBook | None). None = percakapan lanjutan mati (--no-dialogue, atau replies.json tanpa bagian
+    "dialogue"); ok False bila bagian itu ada tetapi tidak valid (aplikasi tidak dijalankan)."""
+    from .dialogue import DialogueBook
+    from .replies import ReplyConfigError
+
+    if not args.dialogue:
+        return True, None
+    try:
+        return True, DialogueBook.load(Path(args.replies), book)
+    except ReplyConfigError as e:
+        print(f"[app] ERROR: bagian dialogue di template balasan tidak valid, aplikasi tidak dijalankan.\n{e}",
+              flush=True)
+        return False, None
 
 
 def _tasklist_has(pid) -> bool | None:

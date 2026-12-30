@@ -23,11 +23,6 @@ LABELS = load_labels()
 RAW = json.loads(REPLIES_JSON.read_text(encoding="utf-8"))
 
 
-@pytest.fixture(scope="module")
-def book() -> ReplyBook:
-    return ReplyBook.load()
-
-
 def fake(intent: str, conf: float):
     calls = []
 
@@ -215,13 +210,18 @@ def test_intent_templates_are_faq_answers(where, tpl):
     assert "?" not in tpl, where
     assert not any(b in low for b in BANNED), (where, [b for b in BANNED if b in low])
     assert len(tpl.split()) <= INTENT_MAX_WORDS, where
-    assert 1 <= tpl.count(".") <= 3, where  # 1-2 kalimat (+ titik di dalam nama menu tidak ada)
+    rest = tpl.split("\n")[1:]
+    if rest:  # pembuka + langkah "- ..." (daftar bernomor di UI) + paling banyak satu catatan biasa di akhir
+        steps = [x for x in rest if x.startswith("- ")]
+        assert 2 <= len(steps) <= 6 and rest[:len(steps)] == steps and len(rest) - len(steps) <= 1, where
+    else:
+        assert 1 <= tpl.count(".") <= 3, where  # 1-3 kalimat
 
 
 @pytest.mark.parametrize("intent", sorted(k for k, v in RAW["intents"].items() if "reply_with_number" in v))
 def test_number_version_confirms_number_first(intent):
     tpl = RAW["intents"][intent]["reply_with_number"]
-    assert tpl.startswith(("For order {number},", "For invoice {number},")), tpl
+    assert "{number}" in tpl.split("\n")[0], tpl  # nomor disebut di kalimat pertama
 
 
 def test_low_confidence_asks_to_rephrase_with_two_examples():
@@ -230,13 +230,19 @@ def test_low_confidence_asks_to_rephrase_with_two_examples():
 
 
 # ------------------------------------------------------------------ smalltalk (aturan sebelum classifier)
+def _smalltalk_replies(kind):
+    """Balasan utama + variasi (Kiko memilih acak salah satunya)."""
+    e = RAW["smalltalk"][kind]
+    return [e["reply"], *e.get("variants", [])]
+
+
 @pytest.mark.parametrize("kind,phrase", [(k, ph) for k in SMALLTALK for ph in RAW["smalltalk"][k]["phrases"]])
 def test_every_smalltalk_phrase_matches_without_classifier(book, kind, phrase):
     clf = fake("track_order", 0.99)
     r = build_reply(phrase, clf, book, threshold=0.8)
     assert clf.calls == []
     assert r["smalltalk"] == kind and r["intent"] == f"smalltalk_{kind}"
-    assert r["template_id"] == f"smalltalk.{kind}" and r["reply"] == RAW["smalltalk"][kind]["reply"]
+    assert r["template_id"] == f"smalltalk.{kind}" and r["reply"] in _smalltalk_replies(kind)
     assert r["classified"] is False and r["confidence"] is None and r["fallback"] is None
 
 
@@ -247,8 +253,9 @@ def test_smalltalk_after_text_norm(book, text, kind):
     assert build_reply(text, fake("track_order", 0.99), book, threshold=0.8)["smalltalk"] == kind
 
 
-def test_greeting_mentions_example_requests():
-    assert RAW["smalltalk"]["greeting"]["reply"].count('"') == 4
+def test_greeting_mentions_what_kiko_can_help_with():
+    low = RAW["smalltalk"]["greeting"]["reply"].lower()
+    assert all(w in low for w in ("order", "refund", "invoice", "account"))
 
 
 def test_smalltalk_single_phrase_up_to_four_words(book):
@@ -261,12 +268,23 @@ def test_smalltalk_single_phrase_up_to_four_words(book):
     ("thanks a lot thank you", "thanks"), ("thank you so much goodbye", "goodbye"),
     ("hello there good morning", "greeting"), ("bye bye see you later", "goodbye"),
     ("good morning thank you", "thanks"), ("thank you thats all", "goodbye"),
+    ("no thank you", "thanks"), ("no no thanks", "thanks"),
 ])
 def test_smalltalk_combinations(book, text, kind):
     clf = fake("track_order", 0.99)
     r = build_reply(text, clf, book, threshold=0.8)
     assert clf.calls == [] and r["smalltalk"] == kind and r["intent"] == f"smalltalk_{kind}"
-    assert r["reply"] == RAW["smalltalk"][kind]["reply"]
+    assert r["reply"] in _smalltalk_replies(kind)
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("how are you", "how_are_you"), ("Hi, how are you?", "how_are_you"), ("mm hi how are you", "how_are_you"),
+    ("Alright, how are you?", "how_are_you"), ("Hey Kiko!", "greeting"), ("how are you bye", "goodbye"),
+])
+def test_smalltalk_how_are_you_and_lead_fillers(book, text, kind):
+    clf = fake("track_order", 0.99)
+    r = build_reply(text, clf, book, threshold=0.8)
+    assert clf.calls == [] and r["smalltalk"] == kind and r["reply"] in _smalltalk_replies(kind)
 
 
 def test_smalltalk_word_limit_is_six(book):
@@ -296,7 +314,7 @@ def test_question_mark_in_intent_template_is_rejected():
 
 
 def test_too_long_intent_template_is_rejected():
-    assert "maksimal" in _bad(lambda d: d["intents"]["review"].__setitem__("reply", " ".join(["word"] * 41) + "."))
+    assert "maksimal" in _bad(lambda d: d["intents"]["review"].__setitem__("reply", " ".join(["word"] * (INTENT_MAX_WORDS + 1)) + "."))
 
 
 def test_missing_smalltalk_is_rejected():
